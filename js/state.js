@@ -1,0 +1,761 @@
+import {
+  clearConfig,
+  deleteActivity,
+  deleteGoal,
+  deleteRoutine,
+  deleteTime,
+  deleteTodo,
+  fetchSnapshot,
+  importTimeBatch,
+  isConfigured,
+  loadConfig,
+  logTime,
+  normalizeEntries,
+  saveConfig,
+  toggleRoutine,
+  toggleTodo,
+  updateTime,
+  upsertActivity,
+  upsertGoal,
+  upsertRoutine,
+  upsertTodo,
+} from './api.js';
+import { createMockSnapshot } from './mock.js';
+import { combineDateAndTimeIso, formatLocalIso, hm, setCustomActivities, ymd } from './presets.js';
+
+const THEME_KEY = 'wfh_theme_v1';
+const DEMO_KEY = 'wfh_demo_state_v2';
+
+function loadTheme() {
+  try {
+    return localStorage.getItem(THEME_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function saveTheme(theme) {
+  try {
+    localStorage.setItem(THEME_KEY, theme);
+  } catch {
+    // ignore
+  }
+}
+
+function loadDemoSnapshot() {
+  try {
+    const raw = localStorage.getItem(DEMO_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.entries) && Array.isArray(parsed.goals)) {
+        return {
+          entries: parsed.entries,
+          goals: parsed.goals,
+          customActivities: Array.isArray(parsed.customActivities) ? parsed.customActivities : [],
+          sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
+          usage: Array.isArray(parsed.usage) ? parsed.usage : [],
+          calendarEvents: Array.isArray(parsed.calendarEvents) ? parsed.calendarEvents : [],
+          routines: Array.isArray(parsed.routines) ? parsed.routines : [],
+          todos: Array.isArray(parsed.todos) ? parsed.todos : [],
+          serverTime: String(parsed.serverTime || ''),
+        };
+      }
+    }
+  } catch {
+    // ignore
+  }
+  const fresh = createMockSnapshot();
+  return {
+    entries: normalizeEntries(fresh.time_days),
+    goals: fresh.time_goals,
+    customActivities: fresh.time_activities || [],
+    sessions: fresh.ai_sessions,
+    usage: fresh.ai_usage,
+    calendarEvents: fresh.calendar_events,
+    routines: fresh.routines,
+    todos: fresh.todos,
+    serverTime: fresh.serverTime,
+  };
+}
+
+function persistDemoIfNeeded(state) {
+  if (!state.isDemo) return;
+  try {
+    localStorage.setItem(DEMO_KEY, JSON.stringify({
+      entries: state.entries,
+      goals: state.goals,
+      customActivities: state.customActivities,
+      sessions: state.sessions,
+      usage: state.usage,
+      calendarEvents: state.calendarEvents,
+      routines: state.routines,
+      todos: state.todos,
+      serverTime: state.serverTime,
+    }));
+  } catch {
+    // ignore
+  }
+}
+
+export function createStore() {
+  const config = loadConfig();
+  const demo = !isConfigured(config);
+  const initial = demo
+    ? loadDemoSnapshot()
+    : {
+        entries: [],
+        goals: [],
+        customActivities: [],
+        sessions: [],
+        usage: [],
+        calendarEvents: [],
+        routines: [],
+        todos: [],
+        serverTime: '',
+      };
+
+  setCustomActivities(initial.customActivities);
+
+  const state = {
+    config,
+    isDemo: demo,
+    theme: loadTheme(),
+    tab: 'log', // 'log' | 'schedule' | 'agents' | 'stats'
+    selectedDate: ymd(new Date()),
+    recentScope: 'today', // 'today' | 'all'
+    selectedScheduleDate: ymd(new Date()),
+    todoFilter: 'open', // 'open' | 'done'
+    statsRange: 'this_week', // 'this_week' | 'last_week' | 'last_30d'
+    trendMode: 'category', // 'category' | 'activity'
+    heatmapActivity: 'Research',
+    entries: initial.entries,
+    goals: initial.goals,
+    customActivities: initial.customActivities,
+    sessions: initial.sessions,
+    usage: initial.usage,
+    calendarEvents: initial.calendarEvents,
+    routines: initial.routines,
+    todos: initial.todos,
+    serverTime: initial.serverTime,
+    syncing: false,
+    syncError: '',
+    activeSheetActivity: '',
+    activeSheetNote: '',
+    editingEntry: null,
+    activityModal: { open: false, defaultCategory: 'work', editingId: '' },
+    restShownCount: 3,
+  };
+
+  const listeners = new Set();
+  const notify = () => {
+    for (const fn of listeners) fn(state);
+  };
+
+  const sortEntries = () => {
+    state.entries.sort((a, b) => `${b.date}|${b.timestamp}`.localeCompare(`${a.date}|${a.timestamp}`));
+  };
+
+  const applySnapshot = (snap) => {
+    state.entries = snap.entries;
+    state.goals = snap.goals;
+    state.customActivities = snap.customActivities || snap.activities || [];
+    setCustomActivities(state.customActivities);
+    state.sessions = snap.sessions;
+    state.usage = snap.usage;
+    state.calendarEvents = snap.calendarEvents || [];
+    state.routines = snap.routines || [];
+    state.todos = snap.todos || [];
+    state.serverTime = snap.serverTime || '';
+  };
+
+  return {
+    state,
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    setTab(tab) {
+      state.tab = tab;
+      notify();
+    },
+    setTheme(theme) {
+      state.theme = theme;
+      saveTheme(theme);
+      notify();
+    },
+    setSelectedDate(dateStr) {
+      state.selectedDate = dateStr || ymd(new Date());
+      notify();
+    },
+    setRecentScope(scope) {
+      state.recentScope = scope;
+      notify();
+    },
+    setSelectedScheduleDate(dateStr) {
+      state.selectedScheduleDate = dateStr || ymd(new Date());
+      notify();
+    },
+    setTodoFilter(filter) {
+      state.todoFilter = filter;
+      notify();
+    },
+    setStatsRange(range) {
+      state.statsRange = range;
+      notify();
+    },
+    setTrendMode(mode) {
+      state.trendMode = mode;
+      notify();
+    },
+    setHeatmapActivity(act) {
+      state.heatmapActivity = act || 'Research';
+      notify();
+    },
+    openSheet(activity, prefillNote = '') {
+      state.activeSheetActivity = activity;
+      state.activeSheetNote = prefillNote;
+      notify();
+    },
+    closeSheet() {
+      state.activeSheetActivity = '';
+      state.activeSheetNote = '';
+      notify();
+    },
+    openEditEntry(entry) {
+      state.editingEntry = entry;
+      notify();
+    },
+    closeEditEntry() {
+      state.editingEntry = null;
+      notify();
+    },
+    openActivityModal(defaultCategory = 'work', editingId = '') {
+      state.activityModal = { open: true, defaultCategory, editingId };
+      notify();
+    },
+    closeActivityModal() {
+      state.activityModal = { open: false, defaultCategory: 'work', editingId: '' };
+      notify();
+    },
+    showMoreSessions() {
+      state.restShownCount += 5;
+      notify();
+    },
+    resetDemoData() {
+      try {
+        localStorage.removeItem(DEMO_KEY);
+      } catch {
+        // ignore
+      }
+      const fresh = createMockSnapshot();
+      applySnapshot({
+        entries: normalizeEntries(fresh.time_days),
+        goals: fresh.time_goals,
+        customActivities: fresh.time_activities,
+        sessions: fresh.ai_sessions,
+        usage: fresh.ai_usage,
+        calendarEvents: fresh.calendar_events,
+        routines: fresh.routines,
+        todos: fresh.todos,
+        serverTime: fresh.serverTime,
+      });
+      persistDemoIfNeeded(state);
+      notify();
+    },
+    async refresh({ onToast } = {}) {
+      if (state.isDemo) {
+        const fresh = createMockSnapshot();
+        state.sessions = fresh.ai_sessions;
+        state.usage = fresh.ai_usage;
+        state.calendarEvents = fresh.calendar_events;
+        state.serverTime = fresh.serverTime;
+        persistDemoIfNeeded(state);
+        notify();
+        if (onToast) onToast('演示数据已刷新', 'ok');
+        return true;
+      }
+      state.syncing = true;
+      state.syncError = '';
+      notify();
+      try {
+        const snap = await fetchSnapshot(state.config);
+        applySnapshot(snap);
+        state.syncing = false;
+        notify();
+        if (onToast) onToast(`已同步 · ${snap.entries.length} 条记录`, 'ok');
+        return true;
+      } catch (err) {
+        state.syncing = false;
+        state.syncError = err.message || '同步失败';
+        notify();
+        if (onToast) onToast(state.syncError, 'bad');
+        return false;
+      }
+    },
+    async applyConfig(nextCfg, { onToast } = {}) {
+      const saved = saveConfig(nextCfg);
+      state.config = saved;
+      if (!isConfigured(saved)) {
+        state.isDemo = true;
+        applySnapshot(loadDemoSnapshot());
+        notify();
+        return true;
+      }
+      state.isDemo = false;
+      return this.refresh({ onToast });
+    },
+    disconnectDemo() {
+      state.config = clearConfig();
+      state.isDemo = true;
+      state.syncError = '';
+      applySnapshot(loadDemoSnapshot());
+      notify();
+    },
+    async addTimeEntries(items, { onToast } = {}) {
+      if (!items.length) return false;
+      const nowMs = Date.now();
+      const added = items.map((item, idx) => {
+        const date = item.date || state.selectedDate || ymd(new Date());
+        const ts = item.timestamp
+          ? item.timestamp
+          : item.time
+            ? combineDateAndTimeIso(date, item.time)
+            : formatLocalIso(new Date(nowMs + idx));
+        return {
+          date,
+          timestamp: ts,
+          activity: item.activity,
+          minutes: Math.round(item.minutes),
+          source: state.isDemo ? 'Demo' : 'PWA',
+          note: item.note || '',
+        };
+      });
+
+      state.entries = added.concat(state.entries);
+      sortEntries();
+      persistDemoIfNeeded(state);
+      notify();
+
+      if (state.isDemo) return true;
+
+      try {
+        for (const entry of added) {
+          const res = await logTime(state.config, entry);
+          if (res.timestamp) entry.timestamp = res.timestamp;
+          if (res.date) entry.date = res.date;
+        }
+        sortEntries();
+        notify();
+        return true;
+      } catch (err) {
+        const addedSet = new Set(added);
+        state.entries = state.entries.filter((e) => !addedSet.has(e));
+        notify();
+        if (onToast) onToast(`保存失败：${err.message}`, 'bad');
+        return false;
+      }
+    },
+    async updateTimeEntry(entry, nextValues, { onToast } = {}) {
+      const origSnapshot = { ...entry };
+      const nextDate = nextValues.date || entry.date;
+      const nextTime = nextValues.time || hm(entry.timestamp) || '12:00';
+      const nextTs = combineDateAndTimeIso(nextDate, nextTime);
+
+      entry.activity = nextValues.activity;
+      entry.date = nextDate;
+      entry.timestamp = nextTs;
+      entry.minutes = Math.round(Number(nextValues.minutes));
+      entry.note = String(nextValues.note || '').trim();
+      sortEntries();
+      persistDemoIfNeeded(state);
+      notify();
+
+      if (state.isDemo) {
+        if (onToast) onToast(`已更新 ${entry.activity}`, 'ok');
+        return true;
+      }
+
+      try {
+        const res = await updateTime(state.config, origSnapshot, {
+          activity: entry.activity,
+          minutes: entry.minutes,
+          date: entry.date,
+          time: nextTime,
+          timestamp: entry.timestamp,
+          note: entry.note,
+        });
+        if (res.entry) {
+          entry.date = res.entry.date || entry.date;
+          entry.timestamp = res.entry.timestamp || entry.timestamp;
+        }
+        sortEntries();
+        notify();
+        if (onToast) onToast(`已更新 ${entry.activity}`, 'ok');
+        return true;
+      } catch (err) {
+        Object.assign(entry, origSnapshot);
+        sortEntries();
+        notify();
+        if (onToast) onToast(`更新失败：${err.message}`, 'bad');
+        return false;
+      }
+    },
+    async removeTimeEntry(entry, { onToast } = {}) {
+      const idx = state.entries.indexOf(entry);
+      if (idx < 0) return false;
+      state.entries.splice(idx, 1);
+      persistDemoIfNeeded(state);
+      notify();
+
+      if (state.isDemo) {
+        if (onToast) onToast(`已删除 ${entry.activity}`, 'ok');
+        return true;
+      }
+
+      try {
+        await deleteTime(state.config, entry);
+        if (onToast) onToast(`已删除 ${entry.activity}`, 'ok');
+        return true;
+      } catch (err) {
+        state.entries.splice(idx, 0, entry);
+        sortEntries();
+        notify();
+        if (onToast) onToast(`删除失败：${err.message}`, 'bad');
+        return false;
+      }
+    },
+    async saveGoal(goalInput, { onToast } = {}) {
+      const newGoal = {
+        id: goalInput.id || `g_${Date.now()}`,
+        activity: goalInput.activity,
+        period: goalInput.period === 'week' ? 'week' : 'day',
+        kind: goalInput.kind === 'max' ? 'max' : 'min',
+        minutes: Math.round(Number(goalInput.minutes)),
+        since: goalInput.since || ymd(new Date()),
+      };
+      const prevGoals = state.goals.slice();
+      state.goals = state.goals.concat(newGoal);
+      persistDemoIfNeeded(state);
+      notify();
+
+      if (state.isDemo) {
+        if (onToast) onToast(`已添加目标：${newGoal.activity}`, 'ok');
+        return true;
+      }
+
+      try {
+        const res = await upsertGoal(state.config, newGoal);
+        if (res.goal && res.goal.id) newGoal.id = res.goal.id;
+        notify();
+        if (onToast) onToast(`已添加目标：${newGoal.activity}`, 'ok');
+        return true;
+      } catch (err) {
+        state.goals = prevGoals;
+        notify();
+        if (onToast) onToast(`保存目标失败：${err.message}`, 'bad');
+        return false;
+      }
+    },
+    async removeGoal(goal, { onToast } = {}) {
+      const idx = state.goals.indexOf(goal);
+      if (idx < 0) return false;
+      state.goals.splice(idx, 1);
+      persistDemoIfNeeded(state);
+      notify();
+
+      if (state.isDemo) {
+        if (onToast) onToast(`已删除目标：${goal.activity}`, 'ok');
+        return true;
+      }
+
+      try {
+        await deleteGoal(state.config, goal);
+        if (onToast) onToast(`已删除目标：${goal.activity}`, 'ok');
+        return true;
+      } catch (err) {
+        state.goals.splice(idx, 0, goal);
+        notify();
+        if (onToast) onToast(`删除目标失败：${err.message}`, 'bad');
+        return false;
+      }
+    },
+    async saveCustomActivity(actInput, { onToast } = {}) {
+      const prev = state.customActivities.map((a) => ({ ...a }));
+      const nextAct = {
+        id: actInput.id || `act_${Date.now()}`,
+        name: String(actInput.name || '').trim(),
+        emoji: String(actInput.emoji || '✨').trim(),
+        color: String(actInput.color || '#6fd6e8').trim(),
+        category: String(actInput.category || 'work').trim().toLowerCase(),
+        categoryLabel: String(actInput.categoryLabel || '').trim(),
+        categoryColor: String(actInput.categoryColor || '').trim(),
+        aliases: String(actInput.aliases || '').trim(),
+      };
+      const existingIdx = state.customActivities.findIndex(
+        (a) => a.id === nextAct.id || a.name.toLowerCase() === nextAct.name.toLowerCase(),
+      );
+      if (existingIdx >= 0) state.customActivities[existingIdx] = nextAct;
+      else state.customActivities = state.customActivities.concat(nextAct);
+
+      setCustomActivities(state.customActivities);
+      persistDemoIfNeeded(state);
+      notify();
+
+      if (state.isDemo) {
+        if (onToast) onToast(`已保存活动：${nextAct.name}`, 'ok');
+        return true;
+      }
+
+      try {
+        const res = await upsertActivity(state.config, nextAct);
+        if (res.activity && res.activity.id) nextAct.id = res.activity.id;
+        setCustomActivities(state.customActivities);
+        notify();
+        if (onToast) onToast(`已保存活动：${nextAct.name}`, 'ok');
+        return true;
+      } catch (err) {
+        state.customActivities = prev;
+        setCustomActivities(prev);
+        notify();
+        if (onToast) onToast(`保存活动失败：${err.message}`, 'bad');
+        return false;
+      }
+    },
+    async removeCustomActivity(act, { onToast } = {}) {
+      const prev = state.customActivities.slice();
+      state.customActivities = state.customActivities.filter((a) => a !== act && a.id !== act.id);
+      setCustomActivities(state.customActivities);
+      persistDemoIfNeeded(state);
+      notify();
+
+      if (state.isDemo) {
+        if (onToast) onToast(`已删除活动：${act.name}`, 'ok');
+        return true;
+      }
+
+      try {
+        await deleteActivity(state.config, act);
+        if (onToast) onToast(`已删除活动：${act.name}`, 'ok');
+        return true;
+      } catch (err) {
+        state.customActivities = prev;
+        setCustomActivities(prev);
+        notify();
+        if (onToast) onToast(`删除活动失败：${err.message}`, 'bad');
+        return false;
+      }
+    },
+    async saveRoutine(rtInput, { onToast } = {}) {
+      const rt = {
+        id: rtInput.id || `rt_${Date.now()}`,
+        title: String(rtInput.title || '').trim(),
+        activity: String(rtInput.activity || '').trim(),
+        defaultMinutes: Math.max(1, Math.round(Number(rtInput.defaultMinutes || 15))),
+        lastDoneDate: rtInput.lastDoneDate || '',
+      };
+      const prev = state.routines.slice();
+      state.routines = state.routines.concat(rt);
+      persistDemoIfNeeded(state);
+      notify();
+
+      if (state.isDemo) {
+        if (onToast) onToast(`已添加 Routine：${rt.title}`, 'ok');
+        return true;
+      }
+
+      try {
+        const res = await upsertRoutine(state.config, rt);
+        if (res.routine && res.routine.id) rt.id = res.routine.id;
+        notify();
+        if (onToast) onToast(`已添加 Routine：${rt.title}`, 'ok');
+        return true;
+      } catch (err) {
+        state.routines = prev;
+        notify();
+        if (onToast) onToast(`添加失败：${err.message}`, 'bad');
+        return false;
+      }
+    },
+    async toggleRoutineDone(rt, { onToast } = {}) {
+      const todayStr = ymd(new Date());
+      const prevDate = rt.lastDoneDate;
+      const nextDate = prevDate === todayStr ? '' : todayStr;
+      rt.lastDoneDate = nextDate;
+      persistDemoIfNeeded(state);
+      notify();
+
+      if (state.isDemo) return nextDate === todayStr;
+
+      try {
+        await toggleRoutine(state.config, rt.id, nextDate);
+        return nextDate === todayStr;
+      } catch (err) {
+        rt.lastDoneDate = prevDate;
+        notify();
+        if (onToast) onToast(`更新 Routine 失败：${err.message}`, 'bad');
+        return false;
+      }
+    },
+    async removeRoutine(rt, { onToast } = {}) {
+      const idx = state.routines.indexOf(rt);
+      if (idx < 0) return false;
+      state.routines.splice(idx, 1);
+      persistDemoIfNeeded(state);
+      notify();
+
+      if (state.isDemo) {
+        if (onToast) onToast('已删除 Routine', 'ok');
+        return true;
+      }
+
+      try {
+        await deleteRoutine(state.config, rt.id);
+        if (onToast) onToast('已删除 Routine', 'ok');
+        return true;
+      } catch (err) {
+        state.routines.splice(idx, 0, rt);
+        notify();
+        if (onToast) onToast(`删除失败：${err.message}`, 'bad');
+        return false;
+      }
+    },
+    async saveTodo(todoInput, addCalendarReminder = false, { onToast } = {}) {
+      const todo = {
+        id: todoInput.id || `td_${Date.now()}`,
+        title: String(todoInput.title || '').trim(),
+        dueDate: String(todoInput.dueDate || '').trim(),
+        dueTime: String(todoInput.dueTime || '').trim(),
+        activity: String(todoInput.activity || '').trim(),
+        done: Boolean(todoInput.done),
+        calendarEventId: addCalendarReminder && state.isDemo ? `demo_cal_${Date.now()}` : '',
+        createdAt: formatLocalIso(new Date()),
+      };
+      const prev = state.todos.slice();
+      state.todos = [todo].concat(state.todos);
+      persistDemoIfNeeded(state);
+      notify();
+
+      if (state.isDemo) {
+        if (onToast) {
+          onToast(
+            addCalendarReminder ? '已添加待办（演示模式：未写入真实日历）' : '已添加待办',
+            'ok',
+          );
+        }
+        return true;
+      }
+
+      try {
+        const res = await upsertTodo(state.config, todo, addCalendarReminder);
+        if (res.todo) Object.assign(todo, res.todo);
+        notify();
+        if (res.calendarWarning) {
+          if (onToast) onToast(res.calendarWarning, 'bad');
+        } else if (onToast) {
+          onToast(todo.calendarEventId ? '已添加待办并推送到 Google 日历提醒' : '已添加待办', 'ok');
+        }
+        return true;
+      } catch (err) {
+        state.todos = prev;
+        notify();
+        if (onToast) onToast(`添加待办失败：${err.message}`, 'bad');
+        return false;
+      }
+    },
+    async toggleTodoDone(todo, { onToast } = {}) {
+      const prev = todo.done;
+      todo.done = !prev;
+      persistDemoIfNeeded(state);
+      notify();
+
+      if (state.isDemo) return todo.done;
+
+      try {
+        await toggleTodo(state.config, todo.id, todo.done);
+        return todo.done;
+      } catch (err) {
+        todo.done = prev;
+        notify();
+        if (onToast) onToast(`更新待办失败：${err.message}`, 'bad');
+        return prev;
+      }
+    },
+    async removeTodo(todo, { onToast } = {}) {
+      const idx = state.todos.indexOf(todo);
+      if (idx < 0) return false;
+      state.todos.splice(idx, 1);
+      persistDemoIfNeeded(state);
+      notify();
+
+      if (state.isDemo) {
+        if (onToast) onToast('已删除待办', 'ok');
+        return true;
+      }
+
+      try {
+        await deleteTodo(state.config, todo.id);
+        if (onToast) onToast('已删除待办', 'ok');
+        return true;
+      } catch (err) {
+        state.todos.splice(idx, 0, todo);
+        notify();
+        if (onToast) onToast(`删除失败：${err.message}`, 'bad');
+        return false;
+      }
+    },
+    async importClaudeEntries(parsedEntries, parsedGoals = [], { onToast } = {}) {
+      const makeKey = (e) => {
+        const ms = Date.parse(e.timestamp || '');
+        const sec = Number.isFinite(ms) ? String(Math.round(ms / 1000)) : String(e.timestamp || '');
+        return `${e.date}|${sec}|${String(e.activity || '').trim().toLowerCase()}|${Math.round(Number(e.minutes) || 0)}`;
+      };
+
+      const seen = new Set(state.entries.map(makeKey));
+      const newEntries = [];
+      let skipped = 0;
+      for (const e of Array.isArray(parsedEntries) ? parsedEntries : []) {
+        const key = makeKey(e);
+        if (seen.has(key)) {
+          skipped += 1;
+          continue;
+        }
+        seen.add(key);
+        newEntries.push(e);
+      }
+
+      if (state.isDemo) {
+        state.entries = newEntries.concat(state.entries);
+        sortEntries();
+        let goalsAdded = 0;
+        for (const g of Array.isArray(parsedGoals) ? parsedGoals : []) {
+          const dup = state.goals.some(
+            (x) => x.activity.toLowerCase() === g.activity.toLowerCase() && x.period === g.period && x.kind === g.kind,
+          );
+          if (!dup) {
+            state.goals = state.goals.concat({ ...g, id: g.id || `g_${Date.now()}_${goalsAdded}` });
+            goalsAdded += 1;
+          }
+        }
+        persistDemoIfNeeded(state);
+        notify();
+        const msg = `演示模式已导入 ${newEntries.length} 条记录（跳过 ${skipped} 条重复）`;
+        if (onToast) onToast(msg, 'ok');
+        return { ok: true, imported: newEntries.length, skipped };
+      }
+
+      try {
+        const res = await importTimeBatch(state.config, parsedEntries);
+        for (const g of Array.isArray(parsedGoals) ? parsedGoals : []) {
+          await upsertGoal(state.config, g);
+        }
+        await this.refresh();
+        const msg = `已导入 ${res.imported ?? newEntries.length} 条记录（跳过 ${res.skipped ?? skipped} 条重复）`;
+        if (onToast) onToast(msg, 'ok');
+        return res;
+      } catch (err) {
+        if (onToast) onToast(`导入失败：${err.message}`, 'bad');
+        throw err;
+      }
+    },
+  };
+}

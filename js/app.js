@@ -1,0 +1,1813 @@
+import { isConfigured, parseClaudeExportJson, testConnection } from './api.js';
+import {
+  renderCategoryBar,
+  renderDonut,
+  renderHeatmap,
+  renderTimeTrend,
+  renderUsageChart,
+} from './charts.js';
+import { parseQuickText } from './parser.js';
+import {
+  COLOR_SWATCHES,
+  EMOJI_CHOICES,
+  EXTENDED_DURATIONS,
+  QUICK_DURATIONS,
+  activityColor,
+  activityEmoji,
+  addDays,
+  agentColor,
+  ago,
+  canonicalActivity,
+  combineDateAndTimeIso,
+  dur,
+  fmtTokens,
+  getActivitiesByCategory,
+  getAllActivities,
+  getAllCategories,
+  getCategoryMeta,
+  hm,
+  md,
+  weekdayShort,
+  ymd,
+} from './presets.js';
+import { createStore } from './state.js';
+import {
+  computeActivityHeatmap,
+  computeGoalProgress,
+  computePeriodAnalytics,
+  computeTimeSplit,
+  computeTimeTotal,
+  computeTimeTrend,
+  computeUsageSummary,
+  groupSessions,
+} from './stats.js';
+
+const store = createStore();
+const { state } = store;
+
+// DOM refs
+const rootEl = document.documentElement;
+const metaThemeColor = document.getElementById('meta-theme-color');
+const headerSubtitle = document.getElementById('header-subtitle');
+const themeIcon = document.getElementById('theme-icon');
+const btnTheme = document.getElementById('btn-theme');
+const btnRefresh = document.getElementById('btn-refresh');
+const btnSettings = document.getElementById('btn-settings');
+const connDot = document.getElementById('conn-dot');
+const demoBanner = document.getElementById('demo-banner');
+const appMain = document.getElementById('app-main');
+const ptrIndicator = document.getElementById('ptr-indicator');
+const ptrText = document.getElementById('ptr-text');
+
+const viewLog = document.getElementById('view-log');
+const viewSchedule = document.getElementById('view-schedule');
+const viewAgents = document.getElementById('view-agents');
+const viewStats = document.getElementById('view-stats');
+const tabButtons = [...document.querySelectorAll('.tab-btn')];
+
+// Duration Bottom Sheet refs
+const sheetBackdrop = document.getElementById('sheet-backdrop');
+const durationSheet = document.getElementById('duration-sheet');
+const sheetEmoji = document.getElementById('sheet-emoji');
+const sheetTitle = document.getElementById('sheet-title');
+const sheetSub = document.getElementById('sheet-sub');
+const sheetClose = document.getElementById('sheet-close');
+const sheetPills = document.getElementById('sheet-pills');
+const sheetCustomForm = document.getElementById('sheet-custom-form');
+const sheetDate = document.getElementById('sheet-date');
+const sheetTime = document.getElementById('sheet-time');
+const sheetCustomMin = document.getElementById('sheet-custom-min');
+const sheetNote = document.getElementById('sheet-note');
+
+// Edit Entry Bottom Sheet refs
+const editBackdrop = document.getElementById('edit-backdrop');
+const editEntrySheet = document.getElementById('edit-entry-sheet');
+const editClose = document.getElementById('edit-close');
+const editEntryForm = document.getElementById('edit-entry-form');
+const editActivity = document.getElementById('edit-activity');
+const editDate = document.getElementById('edit-date');
+const editTime = document.getElementById('edit-time');
+const editMin = document.getElementById('edit-min');
+const editNote = document.getElementById('edit-note');
+const editDeleteBtn = document.getElementById('edit-delete-btn');
+
+// Add / Manage Custom Activity Modal refs
+const actBackdrop = document.getElementById('act-backdrop');
+const activityModal = document.getElementById('activity-modal');
+const actModalClose = document.getElementById('act-modal-close');
+const actForm = document.getElementById('act-form');
+const actName = document.getElementById('act-name');
+const actCategory = document.getElementById('act-category');
+const actNewCatRow = document.getElementById('act-new-cat-row');
+const actNewCatName = document.getElementById('act-new-cat-name');
+const actNewCatColor = document.getElementById('act-new-cat-color');
+const actEmoji = document.getElementById('act-emoji');
+const actEmojiGrid = document.getElementById('act-emoji-grid');
+const actSwatchRow = document.getElementById('act-swatch-row');
+const actColor = document.getElementById('act-color');
+const actAliases = document.getElementById('act-aliases');
+const actSaveBtn = document.getElementById('act-save-btn');
+const actCustomWrap = document.getElementById('act-custom-wrap');
+const actCustomList = document.getElementById('act-custom-list');
+
+// Settings Modal refs
+const settingsBackdrop = document.getElementById('settings-backdrop');
+const settingsModal = document.getElementById('settings-modal');
+const settingsClose = document.getElementById('settings-close');
+const settingsForm = document.getElementById('settings-form');
+const cfgUrl = document.getElementById('cfg-url');
+const cfgToken = document.getElementById('cfg-token');
+const cfgTheme = document.getElementById('cfg-theme');
+const settingsStatus = document.getElementById('settings-status');
+const btnTestConn = document.getElementById('btn-test-conn');
+const btnSaveConn = document.getElementById('btn-save-conn');
+const btnClearConn = document.getElementById('btn-clear-conn');
+const btnResetDemo = document.getElementById('btn-reset-demo');
+const btnImportJson = document.getElementById('btn-import-json');
+const importJsonFile = document.getElementById('import-json-file');
+
+// Toast refs
+const toastEl = document.getElementById('toast');
+const toastMsgEl = document.getElementById('toast-msg');
+const toastActionBtn = document.getElementById('toast-action');
+let toastTimer = 0;
+
+// Transient UI state preserved across renders
+let quickDraft = '';
+let quickInputFocused = false;
+let goalFormOpen = false;
+let routineFormOpen = false;
+let todoOptsOpen = false;
+let breakdownOpen = false;
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = text;
+  return node;
+}
+
+function showToast(msg, tone = 'ok', action = null) {
+  clearTimeout(toastTimer);
+  toastMsgEl.textContent = msg;
+  toastEl.className = `toast ${tone}`;
+  if (action && action.label && typeof action.onClick === 'function') {
+    toastActionBtn.textContent = action.label;
+    toastActionBtn.hidden = false;
+    toastActionBtn.onclick = () => {
+      toastEl.hidden = true;
+      action.onClick();
+    };
+  } else {
+    toastActionBtn.hidden = true;
+    toastActionBtn.onclick = null;
+  }
+  toastEl.hidden = false;
+  toastTimer = setTimeout(() => {
+    toastEl.hidden = true;
+  }, action ? 4800 : 3000);
+}
+
+function armDeleteButton(btn, onConfirm) {
+  if (btn.dataset.armed === '1') {
+    btn.disabled = true;
+    onConfirm();
+    return;
+  }
+  btn.dataset.armed = '1';
+  btn.classList.add('armed');
+  const orig = btn.textContent;
+  btn.textContent = '确定？';
+  setTimeout(() => {
+    if (btn.isConnected && !btn.disabled) {
+      btn.dataset.armed = '';
+      btn.classList.remove('armed');
+      btn.textContent = orig;
+    }
+  }, 3000);
+}
+
+function resolveEffectiveTheme(themePref) {
+  if (themePref === 'night' || themePref === 'paper') return themePref;
+  return window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'paper' : 'night';
+}
+
+function applyTheme() {
+  if (state.theme === 'night' || state.theme === 'paper') {
+    rootEl.setAttribute('data-theme', state.theme);
+  } else {
+    rootEl.removeAttribute('data-theme');
+  }
+  const effective = resolveEffectiveTheme(state.theme);
+  metaThemeColor.setAttribute('content', effective === 'paper' ? '#f6f1e7' : '#13152c');
+  themeIcon.textContent = effective === 'paper' ? '☀️' : '🌙';
+}
+
+function renderHeader() {
+  const todayText = new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' });
+  const split = computeTimeSplit(state.entries);
+  const todaySum = split.day.reduce((s, r) => s + r.minutes, 0);
+  const workingCount = state.sessions.filter((s) => s.status === '进行中').length;
+  headerSubtitle.textContent = `${todayText} · 今日已记 ${dur(todaySum)}${workingCount ? ` · ${workingCount} 个 AI 进行中` : ''}`;
+
+  btnRefresh.classList.toggle('spinning', state.syncing);
+  connDot.className = `conn-dot ${state.isDemo ? 'demo' : state.syncError ? 'err' : 'ok'}`;
+  demoBanner.hidden = !state.isDemo;
+}
+
+function renderSheet() {
+  const act = state.activeSheetActivity;
+  if (!act) {
+    sheetBackdrop.hidden = true;
+    durationSheet.hidden = true;
+    return;
+  }
+
+  const color = activityColor(act);
+  const todayStr = ymd(new Date());
+  const nowTime = hm(new Date().toISOString()) || '12:00';
+  durationSheet.style.setProperty('--act-c', color);
+  sheetEmoji.textContent = activityEmoji(act);
+  sheetEmoji.style.setProperty('--act-c', color);
+  sheetTitle.textContent = act;
+  sheetSub.textContent = state.selectedDate === todayStr ? '记到今天（可改日期与时间）' : `记到 ${md(state.selectedDate)}`;
+
+  sheetDate.value = state.selectedDate || todayStr;
+  sheetTime.value = nowTime;
+
+  sheetPills.replaceChildren();
+  const makePill = (m, label, extraClass = '') => {
+    const btn = el('button', `dur-pill ${extraClass}`.trim(), label);
+    btn.type = 'button';
+    btn.addEventListener('click', async () => {
+      const note = sheetNote.value.trim();
+      const targetDate = sheetDate.value || state.selectedDate || todayStr;
+      const targetTime = sheetTime.value || nowTime;
+      store.closeSheet();
+      const ok = await store.addTimeEntries(
+        [{ date: targetDate, time: targetTime, activity: act, minutes: m, note }],
+        { onToast: showToast },
+      );
+      if (ok) {
+        showToast(`已记录 ${act} +${m}m`, 'ok');
+      }
+    });
+    return btn;
+  };
+
+  for (const item of QUICK_DURATIONS) {
+    sheetPills.appendChild(makePill(item.minutes, item.label));
+  }
+  const extWrap = el('div', 'ext-pills');
+  for (const item of EXTENDED_DURATIONS) {
+    extWrap.appendChild(makePill(item.minutes, item.label, 'sm'));
+  }
+  sheetPills.appendChild(extWrap);
+
+  sheetCustomMin.value = '';
+  sheetNote.value = state.activeSheetNote || '';
+  sheetBackdrop.hidden = false;
+  durationSheet.hidden = false;
+}
+
+function renderEditSheet() {
+  const entry = state.editingEntry;
+  if (!entry) {
+    editBackdrop.hidden = true;
+    editEntrySheet.hidden = true;
+    return;
+  }
+
+  editActivity.replaceChildren();
+  const allActs = getAllActivities();
+  const hasEntryAct = allActs.some((a) => a.name.toLowerCase() === entry.activity.toLowerCase());
+  for (const a of allActs) {
+    const opt = document.createElement('option');
+    opt.value = a.name;
+    opt.textContent = `${a.emoji} ${a.name}`;
+    editActivity.appendChild(opt);
+  }
+  if (!hasEntryAct) {
+    const opt = document.createElement('option');
+    opt.value = entry.activity;
+    opt.textContent = entry.activity;
+    editActivity.appendChild(opt);
+  }
+  editActivity.value = allActs.find((a) => a.name.toLowerCase() === entry.activity.toLowerCase())?.name || entry.activity;
+  editDate.value = entry.date || ymd(new Date());
+  editTime.value = hm(entry.timestamp) || '12:00';
+  editMin.value = String(entry.minutes || 30);
+  editNote.value = entry.note || '';
+
+  editDeleteBtn.disabled = false;
+  editDeleteBtn.dataset.armed = '';
+  editDeleteBtn.classList.remove('armed');
+  editDeleteBtn.textContent = '删除这条';
+
+  editBackdrop.hidden = false;
+  editEntrySheet.hidden = false;
+}
+
+function renderActivityModal() {
+  const modal = state.activityModal;
+  if (!modal.open) {
+    actBackdrop.hidden = true;
+    activityModal.hidden = true;
+    return;
+  }
+
+  const editing = modal.editingId
+    ? state.customActivities.find((a) => a.id === modal.editingId)
+    : null;
+
+  actCategory.replaceChildren();
+  for (const c of getAllCategories()) {
+    const opt = document.createElement('option');
+    opt.value = c.id;
+    opt.textContent = `${c.label}（${c.zh}）`;
+    actCategory.appendChild(opt);
+  }
+  const newOpt = document.createElement('option');
+  newOpt.value = '__new__';
+  newOpt.textContent = '+ 新建分类（如 Creative）';
+  actCategory.appendChild(newOpt);
+
+  if (editing) {
+    actName.value = editing.name;
+    actCategory.value = editing.category || 'work';
+    actEmoji.value = editing.emoji || '✨';
+    actColor.value = editing.color || '#F59E0B';
+    actAliases.value = Array.isArray(editing.aliases) ? editing.aliases.join(' ') : (editing.aliases || '');
+    actSaveBtn.textContent = '保存修改';
+  } else {
+    actName.value = '';
+    actCategory.value = modal.defaultCategory || 'work';
+    const catMeta = getCategoryMeta(actCategory.value);
+    actEmoji.value = '✨';
+    actColor.value = catMeta.color || '#F59E0B';
+    actAliases.value = '';
+    actSaveBtn.textContent = '添加活动';
+  }
+  actNewCatRow.hidden = actCategory.value !== '__new__';
+
+  // Populate Emoji Grid
+  actEmojiGrid.replaceChildren();
+  for (const emo of EMOJI_CHOICES) {
+    const b = el('button', 'emoji-pick', emo);
+    b.type = 'button';
+    b.addEventListener('click', () => { actEmoji.value = emo; });
+    actEmojiGrid.appendChild(b);
+  }
+
+  // Populate Color Swatches (preserve color input at the end)
+  [...actSwatchRow.querySelectorAll('.swatch-btn')].forEach((n) => n.remove());
+  for (const hex of COLOR_SWATCHES) {
+    const sw = el('button', 'swatch-btn');
+    sw.type = 'button';
+    sw.style.background = hex;
+    sw.setAttribute('aria-label', hex);
+    sw.addEventListener('click', () => { actColor.value = hex; });
+    actSwatchRow.insertBefore(sw, actColor);
+  }
+
+  // Existing Custom Activities List
+  if (state.customActivities.length) {
+    actCustomWrap.hidden = false;
+    actCustomList.replaceChildren();
+    for (const act of state.customActivities) {
+      const li = el('li', 'custom-act-row');
+      const dot = el('span', 'entry-dot');
+      dot.style.background = act.color;
+      const lbl = el('span', 'custom-act-name', `${act.emoji} ${act.name} · ${getCategoryMeta(act.category).label}`);
+      const editB = el('button', 'del-btn', '编辑');
+      editB.type = 'button';
+      editB.addEventListener('click', () => store.openActivityModal(act.category, act.id));
+      const delB = el('button', 'del-btn', '删除');
+      delB.type = 'button';
+      delB.addEventListener('click', () => {
+        armDeleteButton(delB, () => store.removeCustomActivity(act, { onToast: showToast }));
+      });
+      li.append(dot, lbl, editB, delB);
+      actCustomList.appendChild(li);
+    }
+  } else {
+    actCustomWrap.hidden = true;
+  }
+
+  actBackdrop.hidden = false;
+  activityModal.hidden = false;
+}
+
+function renderLogView() {
+  const todayStr = ymd(new Date());
+  const split = computeTimeSplit(state.entries);
+  const total = computeTimeTotal(split);
+  const todayTotal = split.day.reduce((s, r) => s + r.minutes, 0);
+  const goals = computeGoalProgress(state.entries, state.goals);
+  const groupedCats = getActivitiesByCategory();
+
+  const frag = document.createDocumentFragment();
+
+  // === Unified Card 1: Category Horizontal Rows + Quick Text + Compact Scrollable Recent Entries ===
+  const logCard = el('section', 'card log-main-card');
+  const head = el('div', 'card-head');
+  const titleWrap = el('div');
+  titleWrap.append(
+    el('h2', 'card-title', '一键记录'),
+    el('p', 'card-sub', `左右滑动分类选活动 · 今日 ${dur(todayTotal)}`),
+  );
+
+  const headRight = el('div', 'head-right-actions');
+  const addActBtn = el('button', 'btn sm', '+ 活动');
+  addActBtn.type = 'button';
+  addActBtn.addEventListener('click', () => store.openActivityModal('work'));
+
+  const dateWrap = el('label', 'date-chip');
+  dateWrap.append(el('span', '', state.selectedDate === todayStr ? '今天' : md(state.selectedDate)));
+  const dateInput = document.createElement('input');
+  dateInput.type = 'date';
+  dateInput.value = state.selectedDate;
+  dateInput.setAttribute('aria-label', '选择记录日期');
+  dateInput.addEventListener('change', () => {
+    store.setSelectedDate(dateInput.value || todayStr);
+  });
+  dateWrap.appendChild(dateInput);
+  headRight.append(addActBtn, dateWrap);
+  head.append(titleWrap, headRight);
+  logCard.appendChild(head);
+
+  // Category horizontal swipe rows
+  const catRows = el('div', 'cat-rows');
+  for (const cat of groupedCats) {
+    if (!cat.activities.length) continue;
+    const row = el('div', 'cat-row');
+    row.style.setProperty('--cat-c', cat.color);
+
+    const rail = el('div', 'cat-rail');
+    const tag = el('div', 'cat-tag');
+    tag.append(el('span', 'cat-dot'), el('span', 'cat-name', cat.label));
+    rail.appendChild(tag);
+
+    for (const act of cat.activities) {
+      const btn = el('button', 'act-tile');
+      btn.type = 'button';
+      btn.style.setProperty('--act-c', act.color);
+      btn.setAttribute('aria-label', `记录 ${act.name}`);
+      btn.append(el('span', 'act-circle sm', act.emoji), el('span', 'act-label', act.name));
+      btn.addEventListener('click', () => store.openSheet(act.name));
+      rail.appendChild(btn);
+    }
+
+    const addTile = el('button', 'act-tile add-tile');
+    addTile.type = 'button';
+    addTile.setAttribute('aria-label', `向 ${cat.label} 添加活动`);
+    addTile.append(el('span', 'act-circle sm', '+'), el('span', 'act-label', '新增'));
+    addTile.addEventListener('click', () => store.openActivityModal(cat.id));
+    rail.appendChild(addTile);
+
+    row.appendChild(rail);
+    catRows.appendChild(row);
+  }
+  logCard.appendChild(catRows);
+
+  // Quick Text Shorthand Form
+  const quickForm = el('form', 'quick-form mt-sm');
+  quickForm.autocomplete = 'off';
+  const quickRow = el('div', 'quick-row');
+  const quickInput = document.createElement('input');
+  quickInput.type = 'text';
+  quickInput.id = 'quick-text-input';
+  quickInput.className = 'field-input';
+  quickInput.placeholder = '速记：科研 90、旅行 2h、DJ 45m';
+  quickInput.setAttribute('aria-label', '快捷文本记录');
+  quickInput.enterKeyHint = 'send';
+  quickInput.value = quickDraft;
+
+  const quickSubmit = el('button', 'btn primary', '添加');
+  quickSubmit.type = 'submit';
+  quickRow.append(quickInput, quickSubmit);
+
+  const previewEl = el('p', 'parse-preview');
+  const updatePreview = () => {
+    const val = quickInput.value.trim();
+    if (!val) {
+      previewEl.hidden = true;
+      previewEl.textContent = '';
+      return;
+    }
+    const parsed = parseQuickText(val, state.selectedDate);
+    previewEl.hidden = false;
+    previewEl.replaceChildren();
+    if (parsed.items.length) {
+      previewEl.appendChild(
+        el(
+          'span',
+          'preview-ok',
+          `将添加：${parsed.items
+            .map((i) => `${i.activity} ${dur(i.minutes)}${i.date === todayStr ? '' : ` (${md(i.date)})`}`)
+            .join(' · ')}`,
+        ),
+      );
+    }
+    if (parsed.bad.length) {
+      previewEl.appendChild(
+        el(
+          'span',
+          'preview-bad',
+          `${parsed.items.length ? '；' : ''}未识别：${parsed.bad.map((b) => `「${b}」`).join('')}`,
+        ),
+      );
+    }
+  };
+
+  quickInput.addEventListener('focus', () => { quickInputFocused = true; });
+  quickInput.addEventListener('blur', () => { quickInputFocused = false; });
+  quickInput.addEventListener('input', () => {
+    quickDraft = quickInput.value;
+    updatePreview();
+  });
+
+  quickForm.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const val = quickInput.value.trim();
+    if (!val) return;
+    const parsed = parseQuickText(val, state.selectedDate);
+    if (!parsed.items.length || parsed.bad.length) {
+      updatePreview();
+      showToast('格式示例：「科研 90」「睡觉 7h」「旅行 2h」', 'bad');
+      return;
+    }
+    quickSubmit.disabled = true;
+    quickDraft = '';
+    quickInput.value = '';
+    updatePreview();
+    const ok = await store.addTimeEntries(parsed.items, { onToast: showToast });
+    quickSubmit.disabled = false;
+    if (ok) {
+      showToast(`已记录 ${parsed.items.map((i) => `${i.activity} +${i.minutes}m`).join(' · ')}`, 'ok');
+    }
+  });
+
+  quickForm.append(quickRow, previewEl);
+  updatePreview();
+  logCard.appendChild(quickForm);
+
+  // Embedded Compact Single-Line Scrollable Recent Entries inside Card 1
+  const recentWrap = el('div', 'recent-embedded');
+  const recentHead = el('div', 'recent-head');
+  const showAll = state.recentScope === 'all';
+  const filteredEntries = showAll
+    ? state.entries.slice(0, 30)
+    : state.entries.filter((e) => e.date === state.selectedDate);
+
+  recentHead.append(
+    el('span', 'recent-title', showAll ? `最近记录 (${filteredEntries.length})` : `${state.selectedDate === todayStr ? '今日记录' : md(state.selectedDate)} (${filteredEntries.length})`),
+  );
+  const scopeSeg = el('div', 'seg-ctrl micro');
+  const bToday = el('button', `seg-btn${!showAll ? ' active' : ''}`, state.selectedDate === todayStr ? '今天' : md(state.selectedDate));
+  bToday.type = 'button';
+  bToday.addEventListener('click', () => store.setRecentScope('today'));
+  const bAll = el('button', `seg-btn${showAll ? ' active' : ''}`, '全部');
+  bAll.type = 'button';
+  bAll.addEventListener('click', () => store.setRecentScope('all'));
+  scopeSeg.append(bToday, bAll);
+  recentHead.appendChild(scopeSeg);
+  recentWrap.appendChild(recentHead);
+
+  if (!filteredEntries.length) {
+    recentWrap.appendChild(el('p', 'empty-msg compact', '还没有记录，点上方活动图标即可记时。'));
+  } else {
+    const scrollBox = el('div', 'recent-scroll');
+    const ul = el('ul', 'compact-entry-list');
+    for (const entry of filteredEntries) {
+      const li = el('li', 'entry-line');
+      const hit = el('button', 'entry-line-hit');
+      hit.type = 'button';
+      hit.setAttribute('aria-label', `编辑 ${entry.activity}`);
+
+      const dot = el('span', 'entry-dot');
+      dot.style.background = activityColor(entry.activity);
+      const name = el('span', 'entry-line-act', entry.activity);
+      const clockStr = hm(entry.timestamp);
+      const meta = el(
+        'span',
+        'entry-line-meta',
+        [showAll ? md(entry.date) : null, clockStr || null, entry.note || null].filter(Boolean).join(' · '),
+      );
+      const durVal = el('span', 'entry-line-dur', dur(entry.minutes));
+      hit.append(dot, name, meta, durVal);
+      hit.addEventListener('click', () => store.openEditEntry(entry));
+
+      const delBtn = el('button', 'del-btn compact', '×');
+      delBtn.type = 'button';
+      delBtn.setAttribute('aria-label', `删除 ${entry.activity}`);
+      delBtn.addEventListener('click', () => {
+        armDeleteButton(delBtn, () => store.removeTimeEntry(entry, { onToast: showToast }));
+      });
+
+      li.append(hit, delBtn);
+      ul.appendChild(li);
+    }
+    scrollBox.appendChild(ul);
+    recentWrap.appendChild(scrollBox);
+  }
+  logCard.appendChild(recentWrap);
+  frag.appendChild(logCard);
+
+  // === Card 2: Today & This Week Donuts (sorted by category) ===
+  const pieCard = el('section', 'card');
+  const pieHead = el('div', 'card-head');
+  pieHead.append(
+    el('h2', 'card-title', '时间分配'),
+    el('span', 'card-sub', '按分类排序 · 今天 24h / 本周 168h'),
+  );
+  pieCard.appendChild(pieHead);
+
+  const donutsRow = el('div', 'donuts-grid');
+  const daySlot = el('div', 'donut-slot');
+  const weekSlot = el('div', 'donut-slot');
+  donutsRow.append(daySlot, weekSlot);
+  pieCard.appendChild(donutsRow);
+
+  renderDonut(daySlot, { title: '今天', span: 'day', items: split.day, total: total.day });
+  renderDonut(weekSlot, { title: '本周', span: 'week', items: split.week, total: total.week });
+
+  // Collapsible quick breakdown inside Card 2
+  const bdDetails = document.createElement('details');
+  bdDetails.className = 'goal-add-details';
+  bdDetails.open = breakdownOpen;
+  bdDetails.addEventListener('toggle', () => { breakdownOpen = bdDetails.open; });
+  const bdSum = document.createElement('summary');
+  bdSum.textContent = '查看今日明细';
+  bdDetails.appendChild(bdSum);
+
+  const bdList = el('ul', 'breakdown-list mt-sm');
+  if (!split.day.length) {
+    bdList.appendChild(el('li', 'empty-msg', '今天还没有记录。'));
+  } else {
+    for (const item of split.day) {
+      const li = el('li', 'bd-row');
+      li.style.setProperty('--act-c', activityColor(item.activity));
+      const ic = el('span', 'act-circle sm', activityEmoji(item.activity));
+      const info = el('div', 'bd-info');
+      const top = el('div', 'bd-top');
+      top.append(el('span', 'bd-name', item.activity), el('span', 'bd-val', `${item.short} · ${item.pct}%`));
+      const bar = el('div', 'prog-track');
+      const fill = el('i', 'prog-fill');
+      fill.style.width = `${Math.min(100, item.pct)}%`;
+      bar.appendChild(fill);
+      info.append(top, bar);
+      li.append(ic, info);
+      bdList.appendChild(li);
+    }
+  }
+  bdDetails.appendChild(bdList);
+  pieCard.appendChild(bdDetails);
+  frag.appendChild(pieCard);
+
+  // === Card 3: Goals ===
+  const goalCard = el('section', 'card');
+  const goalHead = el('div', 'card-head');
+  goalHead.append(
+    el('h2', 'card-title', '目标进度'),
+    el('span', 'card-sub', `${goals.filter((g) => g.met).length}/${goals.length} 已达标`),
+  );
+  goalCard.appendChild(goalHead);
+
+  if (!goals.length) {
+    goalCard.appendChild(el('p', 'empty-msg', '还没有目标，点下方「+ 添加目标」创建。'));
+  } else {
+    const goalsList = el('div', 'goals-list');
+    for (const g of goals) {
+      const origGoal = state.goals.find((raw) => String(raw.id || '') === g.id)
+        || state.goals.find((raw) => raw.activity.toLowerCase() === g.activity.toLowerCase() && raw.period === g.period && raw.kind === g.kind);
+
+      const box = el('div', 'goal-item');
+      const top = el('div', 'goal-top');
+      const actWrap = el('div', 'goal-act');
+      actWrap.append(
+        el('span', '', `${activityEmoji(g.activity)} ${g.activity}`),
+        el('span', 'goal-rule', `${g.period === 'week' ? '每周' : '每天'}${g.kind === 'max' ? '最多' : '至少'} ${g.targetDur}`),
+      );
+      const badge = el(
+        'span',
+        g.kind === 'max' ? (g.met ? 'badge ok' : 'badge bad') : (g.met ? 'badge ok' : 'badge'),
+        g.kind === 'max' ? (g.met ? '未超标' : '已超出') : (g.met ? '已达成' : '进行中'),
+      );
+      const delBtn = el('button', 'del-btn', '删除');
+      delBtn.type = 'button';
+      delBtn.addEventListener('click', () => {
+        if (!origGoal) return;
+        armDeleteButton(delBtn, () => store.removeGoal(origGoal, { onToast: showToast }));
+      });
+      top.append(actWrap, badge, delBtn);
+
+      const bar = el('div', 'prog-track');
+      const fill = el('i', 'prog-fill');
+      fill.style.width = `${Math.min(100, g.pct)}%`;
+      fill.style.background = g.kind === 'max'
+        ? (g.met ? activityColor(g.activity) : 'var(--bad)')
+        : (g.met ? 'var(--ok)' : activityColor(g.activity));
+      bar.appendChild(fill);
+
+      const foot = el('div', 'goal-foot');
+      foot.append(
+        el(
+          'span',
+          '',
+          `${g.period === 'week' ? '本周' : '今天'} ${g.doneDur} · ${
+            g.kind === 'max'
+              ? (g.met ? `还剩 ${g.gap}` : `超出 ${g.gap}`)
+              : (g.met ? '已达成' : `还差 ${g.gap}`)
+          }`,
+        ),
+        el('span', 'goal-streak', g.streak > 0 ? `🔥 连续 ${g.streak} ${g.period === 'week' ? '周' : '天'}` : ''),
+      );
+      box.append(top, bar, foot);
+      goalsList.appendChild(box);
+    }
+    goalCard.appendChild(goalsList);
+  }
+
+  const details = document.createElement('details');
+  details.className = 'goal-add-details';
+  details.open = goalFormOpen;
+  details.addEventListener('toggle', () => { goalFormOpen = details.open; });
+  const summary = document.createElement('summary');
+  summary.textContent = '+ 添加目标';
+  details.appendChild(summary);
+
+  const gForm = el('form', 'goal-form');
+  gForm.autocomplete = 'off';
+  const gAct = document.createElement('input');
+  gAct.type = 'text';
+  gAct.className = 'field-input';
+  gAct.placeholder = '活动名称（如 Research、Sleep、刷手机）';
+  gAct.setAttribute('list', 'goal-act-datalist');
+
+  const dl = document.createElement('datalist');
+  dl.id = 'goal-act-datalist';
+  getAllActivities().forEach((a) => {
+    const opt = document.createElement('option');
+    opt.value = a.name;
+    dl.appendChild(opt);
+  });
+
+  const gRow = el('div', 'goal-form-row');
+  const gPeriod = document.createElement('select');
+  gPeriod.className = 'field-input';
+  gPeriod.innerHTML = '<option value="day">每天</option><option value="week">每周</option>';
+  const gKind = document.createElement('select');
+  gKind.className = 'field-input';
+  gKind.innerHTML = '<option value="min">至少</option><option value="max">最多</option>';
+  const gMin = document.createElement('input');
+  gMin.type = 'number';
+  gMin.className = 'field-input num';
+  gMin.min = '1';
+  gMin.inputMode = 'numeric';
+  gMin.placeholder = '分钟';
+
+  const gBtn = el('button', 'btn primary', '添加');
+  gBtn.type = 'submit';
+  gRow.append(gPeriod, gKind, gMin, gBtn);
+  gForm.append(gAct, dl, gRow);
+
+  gForm.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const actNameVal = canonicalActivity(gAct.value);
+    const mins = Math.round(Number(gMin.value));
+    if (!actNameVal || !Number.isFinite(mins) || mins <= 0) {
+      showToast('请填写活动名称和大于 0 的分钟数', 'bad');
+      return;
+    }
+    gBtn.disabled = true;
+    const ok = await store.saveGoal(
+      { activity: actNameVal, period: gPeriod.value, kind: gKind.value, minutes: mins },
+      { onToast: showToast },
+    );
+    gBtn.disabled = false;
+    if (ok) {
+      goalFormOpen = false;
+      gAct.value = '';
+      gMin.value = '';
+    }
+  });
+
+  details.appendChild(gForm);
+  goalCard.appendChild(details);
+  frag.appendChild(goalCard);
+
+  const selStart = quickInputFocused ? document.activeElement?.selectionStart : null;
+  viewLog.replaceChildren(frag);
+  if (quickInputFocused) {
+    const newInput = document.getElementById('quick-text-input');
+    if (newInput) {
+      newInput.focus();
+      if (typeof selStart === 'number') newInput.setSelectionRange(selStart, selStart);
+    }
+  }
+}
+
+function eventDateKey(ev) {
+  return String(ev?.start || '').slice(0, 10);
+}
+
+function renderScheduleView() {
+  const today = new Date();
+  const todayStr = ymd(today);
+  const frag = document.createDocumentFragment();
+
+  // === Card 1: 7-Day Calendar Strip & Timeline (Google Main + School Outlook) ===
+  const calCard = el('section', 'card');
+  const calHead = el('div', 'card-head');
+  calHead.append(
+    el('h2', 'card-title', '日程安排'),
+    el('span', 'card-sub', 'Google 主日历 + Outlook'),
+  );
+  calCard.appendChild(calHead);
+
+  // 7-day selector strip
+  const weekStrip = el('div', 'week-strip');
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(today, i);
+    const dStr = ymd(d);
+    const dayEvents = state.calendarEvents.filter((ev) => eventDateKey(ev) === dStr);
+    const hasGoogle = dayEvents.some((ev) => ev.cal === 'Google');
+    const hasOutlook = dayEvents.some((ev) => ev.cal === 'Outlook');
+
+    const pill = el('button', `day-pill${state.selectedScheduleDate === dStr ? ' active' : ''}`);
+    pill.type = 'button';
+    pill.append(
+      el('span', 'day-wk', i === 0 ? '今' : weekdayShort(d).replace('周', '')),
+      el('span', 'day-num', String(d.getDate())),
+    );
+    const dots = el('span', 'ev-dots');
+    if (hasGoogle) dots.appendChild(el('i', 'ev-dot google'));
+    if (hasOutlook) dots.appendChild(el('i', 'ev-dot outlook'));
+    pill.appendChild(dots);
+    pill.addEventListener('click', () => store.setSelectedScheduleDate(dStr));
+    weekStrip.appendChild(pill);
+  }
+  calCard.appendChild(weekStrip);
+
+  // Selected day's events
+  const selectedEvents = state.calendarEvents.filter((ev) => eventDateKey(ev) === state.selectedScheduleDate);
+  if (!selectedEvents.length) {
+    calCard.appendChild(el('p', 'empty-msg mt-sm', `${state.selectedScheduleDate === todayStr ? '今天' : md(state.selectedScheduleDate)} 暂无日程。`));
+  } else {
+    const evList = el('div', 'sched-list mt-sm');
+    for (const ev of selectedEvents) {
+      const row = el('div', 'sched-row');
+      const timeStr = ev.allDay ? '全天' : (hm(ev.start) || '—');
+      const endStr = !ev.allDay && ev.end ? hm(ev.end) : '';
+      const timeCol = el('div', 'sched-time');
+      timeCol.append(el('span', '', timeStr));
+      if (endStr) timeCol.append(el('small', '', endStr));
+
+      const bodyCol = el('div', 'sched-body');
+      bodyCol.append(el('div', 'sched-title', ev.title));
+      if (ev.location) bodyCol.append(el('div', 'sched-loc', ev.location));
+
+      const tag = el('span', `cal-pill ${String(ev.cal || '').toLowerCase()}`, ev.cal || 'Cal');
+      row.append(timeCol, bodyCol, tag);
+      evList.appendChild(row);
+    }
+    calCard.appendChild(evList);
+  }
+
+  // Collapsible 7-day overview
+  if (state.calendarEvents.length) {
+    const ov = document.createElement('details');
+    ov.className = 'goal-add-details';
+    const sm = document.createElement('summary');
+    sm.textContent = `未来 7 天全部日程 (${state.calendarEvents.length})`;
+    ov.appendChild(sm);
+    const list = el('div', 'sched-list mt-sm');
+    for (const ev of state.calendarEvents.slice(0, 20)) {
+      const row = el('div', 'sched-row compact');
+      const dateStr = eventDateKey(ev);
+      const tCol = el('div', 'sched-time', `${md(dateStr)} ${ev.allDay ? '全天' : hm(ev.start)}`);
+      const bCol = el('div', 'sched-body', ev.title);
+      const tag = el('span', `cal-pill ${String(ev.cal || '').toLowerCase()}`, ev.cal || 'Cal');
+      row.append(tCol, bCol, tag);
+      list.appendChild(row);
+    }
+    ov.appendChild(list);
+    calCard.appendChild(ov);
+  }
+  frag.appendChild(calCard);
+
+  // === Card 2: Daily Routine (Resets each day automatically) ===
+  const rtCard = el('section', 'card');
+  const doneToday = state.routines.filter((r) => r.lastDoneDate === todayStr).length;
+  const rtHead = el('div', 'card-head');
+  rtHead.append(
+    el('h2', 'card-title', '今日 Routine'),
+    el('span', 'card-sub', `${doneToday}/${state.routines.length} 已完成`),
+  );
+  rtCard.appendChild(rtHead);
+
+  if (!state.routines.length) {
+    rtCard.appendChild(el('p', 'empty-msg', '还没有每日 Routine，点下方添加。'));
+  } else {
+    const rtList = el('div', 'check-list');
+    for (const rt of state.routines) {
+      const checked = rt.lastDoneDate === todayStr;
+      const row = el('div', `check-row${checked ? ' is-done' : ''}`);
+      const chkBtn = el('button', 'chk-btn');
+      chkBtn.type = 'button';
+      chkBtn.setAttribute('aria-pressed', String(checked));
+      chkBtn.append(
+        el('span', 'chk-box', checked ? '✓' : ''),
+        el('span', 'chk-title', rt.title),
+      );
+      chkBtn.addEventListener('click', () => store.toggleRoutineDone(rt, { onToast: showToast }));
+
+      const right = el('div', 'chk-actions');
+      if (rt.activity) {
+        const logBtn = el('button', 'mini-act-chip', `${activityEmoji(rt.activity)} 记`);
+        logBtn.type = 'button';
+        logBtn.style.setProperty('--act-c', activityColor(rt.activity));
+        logBtn.addEventListener('click', () => store.openSheet(rt.activity, rt.title));
+        right.appendChild(logBtn);
+      }
+      const delBtn = el('button', 'del-btn compact', '×');
+      delBtn.type = 'button';
+      delBtn.addEventListener('click', () => {
+        armDeleteButton(delBtn, () => store.removeRoutine(rt, { onToast: showToast }));
+      });
+      right.appendChild(delBtn);
+
+      row.append(chkBtn, right);
+      rtList.appendChild(row);
+    }
+    rtCard.appendChild(rtList);
+  }
+
+  const rtDet = document.createElement('details');
+  rtDet.className = 'goal-add-details';
+  rtDet.open = routineFormOpen;
+  rtDet.addEventListener('toggle', () => { routineFormOpen = rtDet.open; });
+  const rtSum = document.createElement('summary');
+  rtSum.textContent = '+ 添加每日 Routine';
+  rtDet.appendChild(rtSum);
+
+  const rtForm = el('form', 'goal-form');
+  rtForm.autocomplete = 'off';
+  const rtTitle = document.createElement('input');
+  rtTitle.type = 'text';
+  rtTitle.className = 'field-input';
+  rtTitle.placeholder = '如：早起喝水、睡前复盘 15 分钟';
+  const rtRow = el('div', 'todo-opt-row');
+  const rtAct = document.createElement('select');
+  rtAct.className = 'field-input';
+  rtAct.innerHTML = '<option value="">不关联活动</option>';
+  getAllActivities().forEach((a) => {
+    const o = document.createElement('option');
+    o.value = a.name;
+    o.textContent = `${a.emoji} ${a.name}`;
+    rtAct.appendChild(o);
+  });
+  const rtAddBtn = el('button', 'btn primary', '添加');
+  rtAddBtn.type = 'submit';
+  rtRow.append(rtAct, rtAddBtn);
+  rtForm.append(rtTitle, rtRow);
+
+  rtForm.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    if (!rtTitle.value.trim()) return;
+    rtAddBtn.disabled = true;
+    const ok = await store.saveRoutine(
+      { title: rtTitle.value.trim(), activity: rtAct.value },
+      { onToast: showToast },
+    );
+    rtAddBtn.disabled = false;
+    if (ok) {
+      routineFormOpen = false;
+      rtTitle.value = '';
+    }
+  });
+  rtDet.appendChild(rtForm);
+  rtCard.appendChild(rtDet);
+  frag.appendChild(rtCard);
+
+  // === Card 3: Todo List + Google Calendar Push Reminder ===
+  const tdCard = el('section', 'card');
+  const openCount = state.todos.filter((t) => !t.done).length;
+  const doneCount = state.todos.filter((t) => t.done).length;
+  const tdHead = el('div', 'card-head');
+  tdHead.append(el('h2', 'card-title', '待办清单'));
+
+  const tdSeg = el('div', 'seg-ctrl');
+  const btnOpen = el('button', `seg-btn${state.todoFilter === 'open' ? ' active' : ''}`, `待办 ${openCount}`);
+  btnOpen.type = 'button';
+  btnOpen.addEventListener('click', () => store.setTodoFilter('open'));
+  const btnDone = el('button', `seg-btn${state.todoFilter === 'done' ? ' active' : ''}`, `已完成 ${doneCount}`);
+  btnDone.type = 'button';
+  btnDone.addEventListener('click', () => store.setTodoFilter('done'));
+  tdSeg.append(btnOpen, btnDone);
+  tdHead.appendChild(tdSeg);
+  tdCard.appendChild(tdHead);
+
+  // Quick Todo Add Form
+  const tdForm = el('form', 'todo-form');
+  tdForm.autocomplete = 'off';
+  const tdTopRow = el('div', 'quick-row');
+  const tdTitle = document.createElement('input');
+  tdTitle.type = 'text';
+  tdTitle.className = 'field-input';
+  tdTitle.placeholder = '添加待办事项…';
+  const tdSubmit = el('button', 'btn primary', '添加');
+  tdSubmit.type = 'submit';
+  tdTopRow.append(tdTitle, tdSubmit);
+
+  const tdOptsDet = document.createElement('details');
+  tdOptsDet.className = 'todo-opts-details';
+  tdOptsDet.open = todoOptsOpen;
+  tdOptsDet.addEventListener('toggle', () => { todoOptsOpen = tdOptsDet.open; });
+  const tdOptsSum = document.createElement('summary');
+  tdOptsSum.textContent = '截止时间 · 关联活动 · 推送日历提醒';
+  tdOptsDet.appendChild(tdOptsSum);
+
+  const tdOptsBody = el('div', 'todo-opts-body');
+  const tdDtRow = el('div', 'sheet-datetime-row');
+  const tdDueDate = document.createElement('input');
+  tdDueDate.type = 'date';
+  tdDueDate.className = 'field-input';
+  tdDueDate.value = state.selectedScheduleDate || todayStr;
+  const tdDueTime = document.createElement('input');
+  tdDueTime.type = 'time';
+  tdDueTime.className = 'field-input';
+  tdDueTime.value = '18:00';
+  tdDtRow.append(tdDueDate, tdDueTime);
+
+  const tdActSelect = document.createElement('select');
+  tdActSelect.className = 'field-input';
+  tdActSelect.innerHTML = '<option value="">关联活动（可选，方便完成后记时）</option>';
+  getAllActivities().forEach((a) => {
+    const o = document.createElement('option');
+    o.value = a.name;
+    o.textContent = `${a.emoji} ${a.name}`;
+    tdActSelect.appendChild(o);
+  });
+
+  const tdCalLbl = el('label', 'cal-push-check');
+  const tdCalChk = document.createElement('input');
+  tdCalChk.type = 'checkbox';
+  tdCalLbl.append(tdCalChk, el('span', '', '🔔 同时推送到 Google 日历提醒（到点 iPhone 原生通知）'));
+
+  tdOptsBody.append(tdDtRow, tdActSelect, tdCalLbl);
+  tdOptsDet.appendChild(tdOptsBody);
+  tdForm.append(tdTopRow, tdOptsDet);
+
+  tdForm.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const title = tdTitle.value.trim();
+    if (!title) return;
+    const pushCal = tdCalChk.checked;
+    const dueD = todoOptsDet.open || pushCal ? tdDueDate.value : '';
+    const dueT = todoOptsDet.open || pushCal ? tdDueTime.value : '';
+    if (pushCal && (!dueD || !dueT)) {
+      showToast('推送日历提醒需要设置日期和时间', 'bad');
+      return;
+    }
+    tdSubmit.disabled = true;
+    const ok = await store.saveTodo(
+      {
+        title,
+        dueDate: dueD,
+        dueTime: dueT,
+        activity: tdActSelect.value,
+      },
+      pushCal,
+      { onToast: showToast },
+    );
+    tdSubmit.disabled = false;
+    if (ok) {
+      tdTitle.value = '';
+      tdCalChk.checked = false;
+      todoOptsOpen = false;
+    }
+  });
+  tdCard.appendChild(tdForm);
+
+  // Filtered Todos List
+  const visibleTodos = state.todos.filter((t) => (state.todoFilter === 'done' ? t.done : !t.done));
+  if (!visibleTodos.length) {
+    tdCard.appendChild(el('p', 'empty-msg mt-sm', state.todoFilter === 'done' ? '还没有已完成的待办。' : '待办清空啦！'));
+  } else {
+    const tdList = el('div', 'check-list mt-sm');
+    for (const td of visibleTodos) {
+      const row = el('div', `check-row${td.done ? ' is-done' : ''}`);
+      const chkBtn = el('button', 'chk-btn');
+      chkBtn.type = 'button';
+      chkBtn.setAttribute('aria-pressed', String(td.done));
+
+      const textCol = el('div', 'chk-text-col');
+      textCol.appendChild(el('span', 'chk-title', td.title));
+      const metaBits = [];
+      if (td.dueDate) metaBits.push(`${md(td.dueDate)}${td.dueTime ? ` ${td.dueTime}` : ''}`);
+      if (td.calendarEventId) metaBits.push('🔔 日历提醒');
+      if (td.activity) metaBits.push(`${activityEmoji(td.activity)} ${td.activity}`);
+      if (metaBits.length) {
+        textCol.appendChild(el('span', 'chk-meta', metaBits.join(' · ')));
+      }
+
+      chkBtn.append(el('span', 'chk-box', td.done ? '✓' : ''), textCol);
+      chkBtn.addEventListener('click', async () => {
+        const nowDone = await store.toggleTodoDone(td, { onToast: showToast });
+        if (nowDone) {
+          const targetAct = td.activity || 'Research';
+          showToast(`已完成：${td.title}`, 'ok', {
+            label: '顺手记时 →',
+            onClick: () => {
+              store.setTab('log');
+              store.openSheet(targetAct, td.title);
+            },
+          });
+        }
+      });
+
+      const right = el('div', 'chk-actions');
+      if (!td.done) {
+        const logBtn = el('button', 'mini-act-chip', '⏱️');
+        logBtn.type = 'button';
+        logBtn.title = '顺手记时';
+        logBtn.style.setProperty('--act-c', td.activity ? activityColor(td.activity) : 'var(--accent)');
+        logBtn.addEventListener('click', () => {
+          store.openSheet(td.activity || 'Research', td.title);
+        });
+        right.appendChild(logBtn);
+      }
+      const delBtn = el('button', 'del-btn compact', '×');
+      delBtn.type = 'button';
+      delBtn.addEventListener('click', () => {
+        armDeleteButton(delBtn, () => store.removeTodo(td, { onToast: showToast }));
+      });
+      right.appendChild(delBtn);
+
+      row.append(chkBtn, right);
+      tdList.appendChild(row);
+    }
+    tdCard.appendChild(tdList);
+  }
+  frag.appendChild(tdCard);
+
+  viewSchedule.replaceChildren(frag);
+}
+
+function renderChildSessions(parentSession, kidsMap, depth = 0) {
+  const children = kidsMap.get(parentSession.id);
+  if (!children || !children.length || depth > 3) return null;
+
+  const details = document.createElement('details');
+  details.className = 'sub-sessions';
+  const activeKids = children.filter((k) => k.status === '进行中').length;
+  const sum = document.createElement('summary');
+  sum.textContent = `子会话 ${children.length} 个${activeKids ? ` · ${activeKids} 个进行中` : ''}`;
+  details.appendChild(sum);
+
+  const list = el('div', 'sub-list');
+  for (const child of children) {
+    list.appendChild(renderCompactSession(child, kidsMap, depth + 1));
+  }
+  details.appendChild(list);
+  return details;
+}
+
+function renderCompactSession(s, kidsMap, depth = 0) {
+  const dd = document.createElement('details');
+  dd.className = 'mini-session';
+
+  const sm = document.createElement('summary');
+  const dot = el('span', 'agent-dot');
+  dot.style.background = agentColor(s.agent);
+
+  const title = el('span', 'mini-title', s.title || '(未命名会话)');
+  const kids = kidsMap.get(s.id);
+  const pill = el('span', s.status === '进行中' ? 'status-pill on' : 'status-pill', s.status || '空闲');
+
+  sm.append(dot, title);
+  if (kids && kids.length) sm.appendChild(el('span', 'mini-meta', `+${kids.length}`));
+  sm.append(el('span', 'mini-meta', ago(s.lastActive)), pill);
+  dd.appendChild(sm);
+
+  const body = el('div', 'mini-body');
+  const tot = Number(s.stepsTotal || 0);
+  const dn = Number(s.stepsDone || 0);
+  body.appendChild(el('p', 'mini-line', `${s.project || s.agent || 'Session'}${s.model ? ` · ${s.model}` : ''}${tot > 0 ? ` · 计划 ${dn}/${tot}` : ''}`));
+  if (s.current) body.appendChild(el('p', 'mini-line accent', `▶ ${s.current}`));
+  if (s.lastDone) body.appendChild(el('p', 'mini-line', `✓ 上一步：${s.lastDone}`));
+  if (s.next) body.appendChild(el('p', 'mini-line muted', `接下来：${s.next}`));
+
+  const subs = renderChildSessions(s, kidsMap, depth);
+  if (subs) body.appendChild(subs);
+
+  dd.appendChild(body);
+  return dd;
+}
+
+function renderAgentsView() {
+  const grouped = groupSessions(state.sessions);
+  const usageSummary = computeUsageSummary(state.usage, new Date(), 14);
+  const frag = document.createDocumentFragment();
+
+  const sessCard = el('section', 'card');
+  const sessHead = el('div', 'card-head');
+  const headLeft = el('div');
+  const snapLabel = grouped.snapshotAt
+    ? `快照 ${new Date(grouped.snapshotAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}`
+    : '暂无快照时间';
+  headLeft.append(
+    el('h2', 'card-title', 'AI 工作台'),
+    el('p', 'card-sub', `${grouped.activeCount} 个进行中 · ${snapLabel}`),
+  );
+  const refreshBtn = el('button', 'btn sm', state.syncing ? '刷新中…' : '刷新');
+  refreshBtn.type = 'button';
+  refreshBtn.disabled = state.syncing;
+  refreshBtn.addEventListener('click', () => store.refresh({ onToast: showToast }));
+  sessHead.append(headLeft, refreshBtn);
+  sessCard.appendChild(sessHead);
+
+  if (!grouped.hot.length && !grouped.rest.length) {
+    sessCard.appendChild(el('p', 'empty-msg', '最近没有 AI 会话快照。可在本机运行 backend/sync_to_hub.sh 同步 Claude 与 Antigravity 会话。'));
+  } else {
+    const hotList = el('div', 'agent-cards');
+    for (const s of grouped.hot) {
+      const card = el('article', 'agent-card');
+      const isAct = grouped.isActive(s, 0);
+      if (isAct) card.classList.add('is-active');
+
+      const top = el('div', 'agent-top');
+      const dot = el('span', 'agent-dot');
+      dot.style.background = agentColor(s.agent);
+      const who = el('span', 'agent-who', `${s.agent || 'AI'}${s.project ? ` · ${s.project}` : ''}`);
+      const pill = el('span', `status-pill${isAct ? ' on' : ''}`, isAct ? '进行中' : (s.status || '空闲'));
+      top.append(dot, who, pill);
+
+      card.append(top, el('h3', 'agent-title', s.title || '(未命名会话)'));
+
+      const tot = Number(s.stepsTotal || 0);
+      const dn = Number(s.stepsDone || 0);
+      if (tot > 0) {
+        const prog = el('div', 'prog-track');
+        const fill = el('i', 'prog-fill');
+        fill.style.width = `${Math.min(100, Math.round((100 * dn) / tot))}%`;
+        fill.style.background = agentColor(s.agent);
+        prog.appendChild(fill);
+        card.appendChild(prog);
+      }
+
+      if (s.current) card.appendChild(el('p', 'agent-step', `▶ ${s.current}`));
+      if (s.lastDone) card.appendChild(el('p', 'agent-done', `✓ ${s.lastDone}`));
+      if (s.next) card.appendChild(el('p', 'agent-next', `接下来：${s.next}`));
+
+      const footText = [
+        tot > 0 ? `计划 ${dn}/${tot}` : null,
+        s.model || null,
+        ago(s.lastActive) || null,
+      ].filter(Boolean).join(' · ');
+      card.appendChild(el('p', 'agent-foot', footText));
+
+      const subs = renderChildSessions(s, grouped.kids, 0);
+      if (subs) card.appendChild(subs);
+      hotList.appendChild(card);
+    }
+    sessCard.appendChild(hotList);
+
+    if (grouped.rest.length) {
+      const restList = el('div', 'mini-list');
+      const visibleCount = Math.min(state.restShownCount, grouped.rest.length);
+      for (const s of grouped.rest.slice(0, visibleCount)) {
+        restList.appendChild(renderCompactSession(s, grouped.kids, 0));
+      }
+      if (visibleCount < grouped.rest.length) {
+        const moreBtn = el('button', 'load-more-btn', `显示更多（剩余 ${grouped.rest.length - visibleCount}）`);
+        moreBtn.type = 'button';
+        moreBtn.addEventListener('click', () => store.showMoreSessions());
+        restList.appendChild(moreBtn);
+      }
+      sessCard.appendChild(restList);
+    }
+  }
+  frag.appendChild(sessCard);
+
+  const usageCard = el('section', 'card');
+  const usageHead = el('div', 'card-head');
+  usageHead.append(
+    el('h2', 'card-title', '14 天 Token 用量'),
+    el('span', 'card-sub', `累计 ${fmtTokens(usageSummary.totals.input + usageSummary.totals.output)}`),
+  );
+  usageCard.appendChild(usageHead);
+
+  const metrics = el('div', 'usage-metrics');
+  const makeMetric = (label, val, cls = '') => {
+    const box = el('div', 'metric-pill');
+    box.append(el('span', 'metric-label', label), el('b', `metric-val ${cls}`.trim(), fmtTokens(val)));
+    return box;
+  };
+  metrics.append(
+    makeMetric('输入 Input', usageSummary.totals.input, 'in'),
+    makeMetric('输出 Output', usageSummary.totals.output, 'out'),
+    makeMetric('缓存读取 Cache', usageSummary.totals.cacheRead, 'cache'),
+  );
+  usageCard.appendChild(metrics);
+
+  const usageBox = el('div', 'chart-box mt-sm');
+  usageCard.appendChild(usageBox);
+
+  if (usageSummary.models.length) {
+    const modelChips = el('div', 'model-chips');
+    for (const m of usageSummary.models) {
+      modelChips.appendChild(el('span', 'model-chip', `${m.model} · ${fmtTokens(m.input + m.output)}`));
+    }
+    usageCard.appendChild(modelChips);
+  }
+
+  frag.appendChild(usageCard);
+  viewAgents.replaceChildren(frag);
+  renderUsageChart(usageBox, usageSummary);
+}
+
+function formatDelta(deltaMin) {
+  if (deltaMin === null || deltaMin === undefined) return '同比暂无';
+  if (deltaMin === 0) return '与上期持平';
+  const sign = deltaMin > 0 ? '+' : '-';
+  return `${sign}${dur(Math.abs(deltaMin))}/天`;
+}
+
+function renderStatsView() {
+  const analytics = computePeriodAnalytics(state.entries, state.statsRange);
+  const trend = computeTimeTrend(state.entries, new Date(), 14, state.trendMode);
+  const heatmap = computeActivityHeatmap(state.entries, state.heatmapActivity, new Date(), 30);
+
+  const frag = document.createDocumentFragment();
+
+  // Period Switcher Header Bar
+  const rangeBar = el('div', 'range-bar');
+  const ranges = [
+    { id: 'this_week', label: '本周' },
+    { id: 'last_week', label: '上周' },
+    { id: 'last_30d', label: '最近 30 天' },
+  ];
+  for (const r of ranges) {
+    const b = el('button', `range-pill${state.statsRange === r.id ? ' active' : ''}`, r.label);
+    b.type = 'button';
+    b.addEventListener('click', () => store.setStatsRange(r.id));
+    rangeBar.appendChild(b);
+  }
+  frag.appendChild(rangeBar);
+
+  // === Card 1: Category Breakdown + Insights ===
+  const catCard = el('section', 'card');
+  const catHead = el('div', 'card-head');
+  catHead.append(
+    el('h2', 'card-title', '分类结构与洞察'),
+    el('span', 'card-sub', `${md(analytics.from)} – ${md(analytics.to)}`),
+  );
+  catCard.appendChild(catHead);
+
+  const catBarBox = el('div', 'cat-bar-box');
+  catCard.appendChild(catBarBox);
+  renderCategoryBar(catBarBox, analytics.categories);
+
+  const kpiGrid = el('div', 'insight-grid mt-md');
+  const makeKpi = (label, val, sub, cls = '') => {
+    const box = el('div', 'insight-card');
+    box.append(
+      el('span', 'insight-label', label),
+      el('b', `insight-val ${cls}`.trim(), val),
+      el('span', 'insight-sub', sub),
+    );
+    return box;
+  };
+  const ins = analytics.insights;
+  kpiGrid.append(
+    makeKpi('日均 Work', ins.avgWorkShort, formatDelta(ins.avgWorkDeltaMin), 'work'),
+    makeKpi('日均 Sleep', ins.avgSleepShort, formatDelta(ins.avgSleepDeltaMin), 'life'),
+    makeKpi('累计已记录', ins.totalShort, `日均 ${ins.avgTotalShort} · ${ins.activeDays} 天`),
+  );
+  catCard.appendChild(kpiGrid);
+  frag.appendChild(catCard);
+
+  // === Card 2: Activity Breakdown Ranking ===
+  const rankCard = el('section', 'card');
+  const rankHead = el('div', 'card-head');
+  rankHead.append(
+    el('h2', 'card-title', '活动用时排行'),
+    el('span', 'card-sub', `${analytics.activities.length} 项活动`),
+  );
+  rankCard.appendChild(rankHead);
+
+  const bdList = el('ul', 'breakdown-list');
+  if (!analytics.activities.length) {
+    bdList.appendChild(el('li', 'empty-msg', '该时间范围暂无记录。'));
+  } else {
+    for (const item of analytics.activities) {
+      const li = el('li', 'bd-row');
+      li.style.setProperty('--act-c', activityColor(item.activity));
+      const ic = el('span', 'act-circle sm', activityEmoji(item.activity));
+      const info = el('div', 'bd-info');
+      const top = el('div', 'bd-top');
+      const catMeta = getCategoryMeta(item.category);
+      const nameWrap = el('span', 'bd-name');
+      nameWrap.append(
+        document.createTextNode(item.activity + ' '),
+        el('span', 'cat-mini-badge', catMeta.label),
+      );
+      top.append(nameWrap, el('span', 'bd-val', `${item.short} · ${item.pctOfRecorded}%`));
+      const bar = el('div', 'prog-track');
+      const fill = el('i', 'prog-fill');
+      fill.style.width = `${Math.min(100, item.pctOfRecorded)}%`;
+      bar.appendChild(fill);
+      info.append(top, bar);
+      li.append(ic, info);
+      bdList.appendChild(li);
+    }
+  }
+  rankCard.appendChild(bdList);
+  frag.appendChild(rankCard);
+
+  // === Card 3: 14-Day Trend (Category vs Activity toggle) ===
+  const trendCard = el('section', 'card');
+  const trendHead = el('div', 'card-head');
+  trendHead.append(el('h2', 'card-title', '最近 14 天趋势'));
+  const trendSeg = el('div', 'seg-ctrl');
+  const bCat = el('button', `seg-btn${state.trendMode === 'category' ? ' active' : ''}`, '按分类');
+  bCat.type = 'button';
+  bCat.addEventListener('click', () => store.setTrendMode('category'));
+  const bAct = el('button', `seg-btn${state.trendMode === 'activity' ? ' active' : ''}`, '按活动');
+  bAct.type = 'button';
+  bAct.addEventListener('click', () => store.setTrendMode('activity'));
+  trendSeg.append(bCat, bAct);
+  trendHead.appendChild(trendSeg);
+  trendCard.appendChild(trendHead);
+
+  const trendBox = el('div', 'chart-box');
+  trendCard.appendChild(trendBox);
+  frag.appendChild(trendCard);
+
+  // === Card 4: Single Activity 30-Day Heatmap ===
+  const hmCard = el('section', 'card');
+  const hmHead = el('div', 'card-head');
+  hmHead.append(
+    el('h2', 'card-title', '30 天打卡热力图'),
+    el('span', 'card-sub', `活跃 ${heatmap.activeDays}/30 天 · ${heatmap.totalShort}`),
+  );
+  hmCard.appendChild(hmHead);
+
+  const hmPicker = el('div', 'hm-picker');
+  const pickerActs = getAllActivities();
+  for (const act of pickerActs) {
+    const active = act.name.toLowerCase() === state.heatmapActivity.toLowerCase();
+    const chip = el('button', `hm-act-chip${active ? ' active' : ''}`, `${act.emoji} ${act.name}`);
+    chip.type = 'button';
+    chip.style.setProperty('--act-c', act.color);
+    chip.addEventListener('click', () => store.setHeatmapActivity(act.name));
+    hmPicker.appendChild(chip);
+  }
+  hmCard.appendChild(hmPicker);
+
+  const hmBox = el('div', 'hm-box mt-sm');
+  hmCard.appendChild(hmBox);
+  frag.appendChild(hmCard);
+
+  viewStats.replaceChildren(frag);
+  renderTimeTrend(trendBox, trend);
+  renderHeatmap(hmBox, heatmap, activityColor(state.heatmapActivity));
+}
+
+function renderAll() {
+  applyTheme();
+  renderHeader();
+
+  tabButtons.forEach((btn) => {
+    const active = btn.dataset.tab === state.tab;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', String(active));
+  });
+
+  viewLog.hidden = state.tab !== 'log';
+  viewSchedule.hidden = state.tab !== 'schedule';
+  viewAgents.hidden = state.tab !== 'agents';
+  viewStats.hidden = state.tab !== 'stats';
+
+  if (state.tab === 'log') renderLogView();
+  else if (state.tab === 'schedule') renderScheduleView();
+  else if (state.tab === 'agents') renderAgentsView();
+  else if (state.tab === 'stats') renderStatsView();
+
+  renderSheet();
+  renderEditSheet();
+  renderActivityModal();
+}
+
+// Settings Modal helpers
+function openSettings() {
+  cfgUrl.value = state.config.hubUrl;
+  cfgToken.value = state.config.token;
+  cfgTheme.value = state.theme;
+  settingsStatus.hidden = true;
+  settingsStatus.textContent = '';
+  settingsBackdrop.hidden = false;
+  settingsModal.hidden = false;
+}
+
+function closeSettings() {
+  settingsBackdrop.hidden = true;
+  settingsModal.hidden = true;
+}
+
+function setSettingsStatus(msg, tone) {
+  settingsStatus.textContent = msg;
+  settingsStatus.className = `test-status ${tone}`;
+  settingsStatus.hidden = false;
+}
+
+// Navigation & Modal listeners
+tabButtons.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    store.setTab(btn.dataset.tab);
+    appMain.scrollTo({ top: 0, behavior: 'instant' });
+  });
+});
+
+btnTheme.addEventListener('click', () => {
+  const effective = resolveEffectiveTheme(state.theme);
+  store.setTheme(effective === 'night' ? 'paper' : 'night');
+});
+
+btnRefresh.addEventListener('click', () => {
+  store.refresh({ onToast: showToast });
+});
+
+btnSettings.addEventListener('click', openSettings);
+demoBanner.addEventListener('click', openSettings);
+settingsClose.addEventListener('click', closeSettings);
+settingsBackdrop.addEventListener('click', closeSettings);
+
+sheetClose.addEventListener('click', () => store.closeSheet());
+sheetBackdrop.addEventListener('click', () => store.closeSheet());
+
+sheetCustomForm.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const act = state.activeSheetActivity;
+  const mins = Math.round(Number(sheetCustomMin.value));
+  const note = sheetNote.value.trim();
+  const targetDate = sheetDate.value || state.selectedDate || ymd(new Date());
+  const targetTime = sheetTime.value || hm(new Date().toISOString()) || '12:00';
+  if (!act) return;
+  if (!Number.isFinite(mins) || mins <= 0 || mins > 1440) {
+    showToast('请输入 1–1440 之间的分钟数', 'bad');
+    sheetCustomMin.focus();
+    return;
+  }
+  store.closeSheet();
+  const ok = await store.addTimeEntries(
+    [{ date: targetDate, time: targetTime, activity: act, minutes: mins, note }],
+    { onToast: showToast },
+  );
+  if (ok) {
+    showToast(`已记录 ${act} +${mins}m`, 'ok');
+  }
+});
+
+// Edit Entry Bottom Sheet listeners
+editClose.addEventListener('click', () => store.closeEditEntry());
+editBackdrop.addEventListener('click', () => store.closeEditEntry());
+
+editEntryForm.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const entry = state.editingEntry;
+  if (!entry) return;
+  const mins = Math.round(Number(editMin.value));
+  if (!Number.isFinite(mins) || mins <= 0 || mins > 1440) {
+    showToast('请输入 1–1440 之间的分钟数', 'bad');
+    return;
+  }
+  const values = {
+    activity: editActivity.value,
+    date: editDate.value,
+    time: editTime.value,
+    minutes: mins,
+    note: editNote.value,
+  };
+  store.closeEditEntry();
+  await store.updateTimeEntry(entry, values, { onToast: showToast });
+});
+
+editDeleteBtn.addEventListener('click', () => {
+  const entry = state.editingEntry;
+  if (!entry) return;
+  armDeleteButton(editDeleteBtn, async () => {
+    store.closeEditEntry();
+    await store.removeTimeEntry(entry, { onToast: showToast });
+  });
+});
+
+// Custom Activity Modal listeners
+actModalClose.addEventListener('click', () => store.closeActivityModal());
+actBackdrop.addEventListener('click', () => store.closeActivityModal());
+
+actCategory.addEventListener('change', () => {
+  actNewCatRow.hidden = actCategory.value !== '__new__';
+  if (actCategory.value !== '__new__') {
+    actColor.value = getCategoryMeta(actCategory.value).color;
+  }
+});
+
+actForm.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const name = actName.value.trim();
+  if (!name) {
+    showToast('请填写活动名称', 'bad');
+    return;
+  }
+  let category = actCategory.value;
+  let categoryLabel = '';
+  let categoryColor = '';
+  if (category === '__new__') {
+    const newName = actNewCatName.value.trim();
+    if (!newName) {
+      showToast('请填写新分类名称', 'bad');
+      actNewCatName.focus();
+      return;
+    }
+    category = newName.toLowerCase().replace(/\s+/g, '_');
+    categoryLabel = newName;
+    categoryColor = actNewCatColor.value || actColor.value;
+  }
+
+  const editingId = state.activityModal.editingId;
+  actSaveBtn.disabled = true;
+  const ok = await store.saveCustomActivity(
+    {
+      id: editingId || '',
+      name,
+      emoji: actEmoji.value.trim() || '✨',
+      color: actColor.value || '#6fd6e8',
+      category,
+      categoryLabel,
+      categoryColor,
+      aliases: actAliases.value.trim(),
+    },
+    { onToast: showToast },
+  );
+  actSaveBtn.disabled = false;
+  if (ok) store.closeActivityModal();
+});
+
+// Settings Modal listeners
+cfgTheme.addEventListener('change', () => {
+  store.setTheme(cfgTheme.value);
+});
+
+btnTestConn.addEventListener('click', async () => {
+  const testCfg = { hubUrl: cfgUrl.value.trim(), token: cfgToken.value.trim() };
+  if (!isConfigured(testCfg)) {
+    setSettingsStatus('请先填写 Web App URL 和 HUB_TOKEN。', 'bad');
+    return;
+  }
+  btnTestConn.disabled = true;
+  setSettingsStatus('正在连接 Google Apps Script…', 'info');
+  try {
+    const res = await testConnection(testCfg);
+    setSettingsStatus(
+      `连接成功！${res.entriesCount} 条时间 · ${res.goalsCount} 个目标 · ${res.eventsCount} 个日程 · ${res.todosCount} 条待办 · ${res.sessionsCount} 个会话`,
+      'ok',
+    );
+  } catch (err) {
+    setSettingsStatus(`连接失败：${err.message}`, 'bad');
+  } finally {
+    btnTestConn.disabled = false;
+  }
+});
+
+settingsForm.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const nextCfg = { hubUrl: cfgUrl.value.trim(), token: cfgToken.value.trim() };
+  store.setTheme(cfgTheme.value);
+  btnSaveConn.disabled = true;
+  const ok = await store.applyConfig(nextCfg, { onToast: showToast });
+  btnSaveConn.disabled = false;
+  if (ok) {
+    closeSettings();
+    if (!isConfigured(nextCfg)) showToast('已切换到演示模式', 'ok');
+  } else {
+    setSettingsStatus(state.syncError || '保存并同步失败', 'bad');
+  }
+});
+
+btnClearConn.addEventListener('click', () => {
+  store.disconnectDemo();
+  closeSettings();
+  showToast('已断开连接，回到演示模式', 'ok');
+});
+
+btnResetDemo.addEventListener('click', () => {
+  store.resetDemoData();
+  closeSettings();
+  showToast('演示数据已重置', 'ok');
+});
+
+btnImportJson.addEventListener('click', () => {
+  importJsonFile.value = '';
+  importJsonFile.click();
+});
+
+importJsonFile.addEventListener('change', async () => {
+  const file = importJsonFile.files && importJsonFile.files[0];
+  if (!file) return;
+  btnImportJson.disabled = true;
+  setSettingsStatus(`正在解析 ${file.name}…`, 'info');
+  try {
+    const text = await file.text();
+    const { entries, goals } = parseClaudeExportJson(text);
+    if (!entries.length && !goals.length) {
+      throw new Error('文件中未找到可导入的时间记录或目标');
+    }
+    const res = await store.importClaudeEntries(entries, goals, { onToast: showToast });
+    setSettingsStatus(
+      `导入完成：新增 ${res.imported ?? entries.length} 条记录，跳过 ${res.skipped ?? 0} 条重复。`,
+      'ok',
+    );
+  } catch (err) {
+    setSettingsStatus(`导入失败：${err.message}`, 'bad');
+  } finally {
+    btnImportJson.disabled = false;
+  }
+});
+
+// Pull-to-refresh on appMain
+let ptrStartY = 0;
+let ptrPulling = false;
+let ptrDistance = 0;
+
+appMain.addEventListener('touchstart', (ev) => {
+  if (appMain.scrollTop <= 0 && ev.touches.length === 1 && !state.syncing) {
+    ptrStartY = ev.touches[0].clientY;
+    ptrPulling = true;
+    ptrDistance = 0;
+  } else {
+    ptrPulling = false;
+  }
+}, { passive: true });
+
+appMain.addEventListener('touchmove', (ev) => {
+  if (!ptrPulling) return;
+  const dy = ev.touches[0].clientY - ptrStartY;
+  if (dy > 8 && appMain.scrollTop <= 0) {
+    ptrDistance = Math.min(92, (dy - 8) * 0.55);
+    ptrIndicator.style.height = `${ptrDistance}px`;
+    ptrIndicator.style.opacity = String(Math.min(1, ptrDistance / 48));
+    ptrText.textContent = ptrDistance >= 54 ? '松开立即刷新' : '下拉刷新';
+    ptrIndicator.classList.toggle('ready', ptrDistance >= 54);
+  } else if (dy <= 0) {
+    ptrDistance = 0;
+    ptrIndicator.style.height = '0px';
+    ptrIndicator.style.opacity = '0';
+  }
+}, { passive: true });
+
+appMain.addEventListener('touchend', () => {
+  if (!ptrPulling) return;
+  ptrPulling = false;
+  const triggered = ptrDistance >= 54;
+  ptrDistance = 0;
+  ptrIndicator.style.height = '0px';
+  ptrIndicator.style.opacity = '0';
+  ptrIndicator.classList.remove('ready');
+  if (triggered) {
+    store.refresh({ onToast: showToast });
+  }
+});
+
+// Dynamic system theme & resize re-renders
+if (window.matchMedia) {
+  window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
+    if (!state.theme) applyTheme();
+  });
+}
+
+let resizeTimer = 0;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    if (state.tab === 'stats' || state.tab === 'agents') renderAll();
+  }, 150);
+});
+
+if (
+  'serviceWorker' in navigator &&
+  (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')
+) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}
+
+store.subscribe(renderAll);
+renderAll();
+if (!state.isDemo) {
+  store.refresh({ onToast: showToast });
+}

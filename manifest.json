@@ -1,0 +1,25 @@
+{
+  "name": "我的工作流 · Workflow Hub",
+  "short_name": "Workflow",
+  "description": "Mobile-first Personal Workflow Hub for time logging, goals, and AI sessions",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#13152c",
+  "theme_color": "#13152c",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
