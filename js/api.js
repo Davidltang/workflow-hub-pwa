@@ -129,6 +129,9 @@ export async function fetchSnapshot(cfg) {
     routines: Array.isArray(data.routines) ? data.routines : [],
     todos: Array.isArray(data.todos) ? data.todos : [],
     serverTime: String(data.serverTime || ''),
+    // Snapshot keys the deployed Apps Script did not return (an older deployment)
+    missing: ['calendar_events', 'todos', 'routines'].filter((k) => !Array.isArray(data[k])),
+    calendarError: String(data.calendar_error || data.calendarError || ''),
   };
 }
 

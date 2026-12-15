@@ -231,8 +231,9 @@ export function combineDateAndTimeIso(dateStr, timeStr) {
 }
 
 export function md(ymdStr) {
-  if (!ymdStr || ymdStr.length < 10) return String(ymdStr || '');
-  return `${Number(ymdStr.slice(5, 7))}/${Number(ymdStr.slice(8, 10))}`;
+  const s = String(ymdStr || '');
+  if (s.length < 10) return s;
+  return `${Number(s.slice(5, 7))}/${Number(s.slice(8, 10))}`;
 }
 
 export function hm(isoStr) {

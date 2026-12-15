@@ -2,18 +2,21 @@
 
 Mobile-first Progressive Web App (zero-build ES Modules + SVG + CSS) for Personal Workflow Hub, designed to be added to iPhone Home Screen (`Safari → Share → Add to Home Screen`).
 
-## 4-Tab Architecture
+## 5-Tab Architecture
 
 1. **记录 (`log`)**：
    - 4 个活动分类行（**Work** 黄 / **Life** 蓝 / **Joy** 红+紫DJ / **Travel** 绿+✈️Travel），支持横向滑动选择、点击加号自定义活动与新建分类（如 `Creative`）。
    - 中英文快捷速记栏 + 同卡内单行可滚动「今日记录」（点击任一行可修改活动/日期/时间/时长/备注，支持两步删除）。
    - 下方紧接按分类聚合排序的「今日/本周环形图」与「目标进度」。
 2. **日程 (`schedule`)**：
-   - 7 天日期条切换当天时间轴（汇总 **Google 主日历** + **学校 Outlook ICS**，已移除 PhD 日历）。
-   - 每日 **Routine** 打卡（每日自动重置，支持一键记时）+ **待办清单**（支持勾选完成一键顺手记时，以及**推送到 Google 日历提醒**实现 iPhone 原生准点通知）。
-3. **工作台 (`agents`)**：
+   - 类似 Apple / Google 日历的 0:00–24:00 时间网格，可切换 **3 天 / 周** 视图，前后翻页、一键回到今天；日程按时间块显示，重叠日程并排，顶部单独一行显示全天日程，红线标出当前时间。
+   - 点日程块查看详情（时间、日历、地点、备注）；下方「日程列表」按天列出当前范围内的日程。
+   - 数据来自 **Google 主日历** + **学校 Outlook ICS**（由后端快照 `calendar_events` 提供）。
+3. **待办 (`todo`)**：
+   - **待办清单**（支持勾选完成一键顺手记时，以及**推送到 Google 日历提醒**实现 iPhone 原生准点通知）+ 每日 **Routine** 打卡（每日自动重置，支持一键记时）。
+4. **工作台 (`agents`)**：
    - 展示本机 **Claude Code** 与 **Antigravity (Gemini)** 会话进度（父子会话嵌套折叠）+ 14 天 Token 用量图表。
-4. **统计 (`stats`)**：
+5. **统计 (`stats`)**：
    - `本周 / 上周 / 最近 30 天` 周期切换、4 大分类占比条与同比洞察、活动排行、14 天趋势（可切换按分类/按活动）、以及单活动 30 天热力图。
 
 ## 1. Local Preview on iPhone (Wi-Fi)

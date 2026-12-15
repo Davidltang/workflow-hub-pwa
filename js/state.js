@@ -21,10 +21,33 @@ import {
   upsertTodo,
 } from './api.js';
 import { createMockSnapshot } from './mock.js';
-import { combineDateAndTimeIso, formatLocalIso, hm, setCustomActivities, ymd } from './presets.js';
+import { addDays, combineDateAndTimeIso, formatLocalIso, hm, setCustomActivities, ymd } from './presets.js';
 
 const THEME_KEY = 'wfh_theme_v1';
 const DEMO_KEY = 'wfh_demo_state_v2';
+const CAL_VIEW_KEY = 'wfh_cal_view_v1';
+
+function loadCalView() {
+  try {
+    return localStorage.getItem(CAL_VIEW_KEY) === 'week' ? 'week' : '3day';
+  } catch {
+    return '3day';
+  }
+}
+
+function saveCalView(view) {
+  try {
+    localStorage.setItem(CAL_VIEW_KEY, view);
+  } catch {
+    // ignore
+  }
+}
+
+function shiftYmd(dateStr, days) {
+  const [y, m, d] = String(dateStr).split('-').map(Number);
+  const base = y && m && d ? new Date(y, m - 1, d) : new Date();
+  return ymd(addDays(base, days));
+}
 
 function loadTheme() {
   try {
@@ -120,10 +143,11 @@ export function createStore() {
     config,
     isDemo: demo,
     theme: loadTheme(),
-    tab: 'log', // 'log' | 'schedule' | 'agents' | 'stats'
+    tab: 'log', // 'log' | 'schedule' | 'todo' | 'agents' | 'stats'
     selectedDate: ymd(new Date()),
     recentScope: 'today', // 'today' | 'all'
-    selectedScheduleDate: ymd(new Date()),
+    calView: loadCalView(), // '3day' | 'week'
+    calAnchor: ymd(new Date()),
     todoFilter: 'open', // 'open' | 'done'
     statsRange: 'this_week', // 'this_week' | 'last_week' | 'last_30d'
     trendMode: 'category', // 'category' | 'activity'
@@ -137,6 +161,8 @@ export function createStore() {
     routines: initial.routines,
     todos: initial.todos,
     serverTime: initial.serverTime,
+    snapshotMissing: [],
+    calendarError: '',
     syncing: false,
     syncError: '',
     activeSheetActivity: '',
@@ -166,6 +192,8 @@ export function createStore() {
     state.routines = snap.routines || [];
     state.todos = snap.todos || [];
     state.serverTime = snap.serverTime || '';
+    state.snapshotMissing = snap.missing || [];
+    state.calendarError = snap.calendarError || '';
   };
 
   return {
@@ -191,8 +219,17 @@ export function createStore() {
       state.recentScope = scope;
       notify();
     },
-    setSelectedScheduleDate(dateStr) {
-      state.selectedScheduleDate = dateStr || ymd(new Date());
+    setCalView(view) {
+      state.calView = view === 'week' ? 'week' : '3day';
+      saveCalView(state.calView);
+      notify();
+    },
+    shiftCal(direction) {
+      state.calAnchor = shiftYmd(state.calAnchor, direction * (state.calView === 'week' ? 7 : 3));
+      notify();
+    },
+    calToday() {
+      state.calAnchor = ymd(new Date());
       notify();
     },
     setTodoFilter(filter) {

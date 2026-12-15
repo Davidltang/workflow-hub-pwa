@@ -1,5 +1,16 @@
 import { isConfigured, parseClaudeExportJson, testConnection } from './api.js';
 import {
+  calendarDays,
+  clock,
+  dateKeyOf,
+  defaultScrollTop,
+  eventsInRange,
+  formatEventWhen,
+  normalizeCalendarEvents,
+  rangeLabel,
+  renderTimeGrid,
+} from './calendar.js';
+import {
   renderCategoryBar,
   renderDonut,
   renderHeatmap,
@@ -14,7 +25,6 @@ import {
   QUICK_DURATIONS,
   activityColor,
   activityEmoji,
-  addDays,
   agentColor,
   ago,
   canonicalActivity,
@@ -61,6 +71,7 @@ const ptrText = document.getElementById('ptr-text');
 
 const viewLog = document.getElementById('view-log');
 const viewSchedule = document.getElementById('view-schedule');
+const viewTodo = document.getElementById('view-todo');
 const viewAgents = document.getElementById('view-agents');
 const viewStats = document.getElementById('view-stats');
 const tabButtons = [...document.querySelectorAll('.tab-btn')];
@@ -78,6 +89,13 @@ const sheetDate = document.getElementById('sheet-date');
 const sheetTime = document.getElementById('sheet-time');
 const sheetCustomMin = document.getElementById('sheet-custom-min');
 const sheetNote = document.getElementById('sheet-note');
+
+// Calendar Event Detail Sheet refs
+const eventBackdrop = document.getElementById('event-backdrop');
+const eventSheet = document.getElementById('event-sheet');
+const eventTitle = document.getElementById('event-title');
+const eventDetail = document.getElementById('event-detail');
+const eventClose = document.getElementById('event-close');
 
 // Edit Entry Bottom Sheet refs
 const editBackdrop = document.getElementById('edit-backdrop');
@@ -808,96 +826,321 @@ function renderLogView() {
   }
 }
 
-function eventDateKey(ev) {
-  return String(ev?.start || '').slice(0, 10);
+function snapshotNotice(keys) {
+  if (state.isDemo) return null;
+  const missing = state.snapshotMissing.filter((k) => keys.includes(k));
+  if (!missing.length) return null;
+  const box = el('div', 'notice');
+  box.append(
+    el('b', '', `后端快照没有返回 ${missing.join('、')}`),
+    el(
+      'span',
+      '',
+      '线上部署的 Apps Script 还不是带日程/待办的版本，所以这里是空的。打开 Sheet →「扩展程序 → Apps Script」，确认 Code.gs 已更新，再点「部署 → 管理部署 → 编辑 → 版本：新版本 → 部署」。',
+    ),
+  );
+  return box;
+}
+
+let calScrollTop = null;
+
+function openEventSheet(ev) {
+  eventTitle.textContent = ev.title;
+  const rows = [el('p', 'event-when', formatEventWhen(ev))];
+  const metaRow = el('div', 'event-meta-row');
+  metaRow.appendChild(el('span', `cal-pill ${ev.calKey}`, ev.calLabel));
+  if (ev.location) metaRow.appendChild(el('span', 'event-loc', `📍 ${ev.location}`));
+  rows.push(metaRow);
+  if (ev.description) rows.push(el('p', 'event-desc', ev.description));
+  eventDetail.replaceChildren(...rows);
+  eventBackdrop.hidden = false;
+  eventSheet.hidden = false;
+}
+
+function closeEventSheet() {
+  eventBackdrop.hidden = true;
+  eventSheet.hidden = true;
 }
 
 function renderScheduleView() {
-  const today = new Date();
-  const todayStr = ymd(today);
+  const now = new Date();
+  const todayStr = ymd(now);
+  const { events, invalid, total } = normalizeCalendarEvents(state.calendarEvents);
+  const days = calendarDays(state.calView, state.calAnchor);
   const frag = document.createDocumentFragment();
 
-  // === Card 1: 7-Day Calendar Strip & Timeline (Google Main + School Outlook) ===
-  const calCard = el('section', 'card');
+  // === Card 1: Time-Grid Calendar (3-day / week) ===
+  const calCard = el('section', 'card cal-card');
   const calHead = el('div', 'card-head');
-  calHead.append(
-    el('h2', 'card-title', '日程安排'),
-    el('span', 'card-sub', 'Google 主日历 + Outlook'),
-  );
+  const calTitle = el('div');
+  calTitle.append(el('h2', 'card-title', '日程'), el('p', 'card-sub', 'Google 主日历 + Outlook'));
+  const viewSeg = el('div', 'seg-ctrl');
+  for (const v of [{ id: '3day', label: '3 天' }, { id: 'week', label: '周' }]) {
+    const b = el('button', `seg-btn${state.calView === v.id ? ' active' : ''}`, v.label);
+    b.type = 'button';
+    b.addEventListener('click', () => store.setCalView(v.id));
+    viewSeg.appendChild(b);
+  }
+  calHead.append(calTitle, viewSeg);
   calCard.appendChild(calHead);
 
-  // 7-day selector strip
-  const weekStrip = el('div', 'week-strip');
-  for (let i = 0; i < 7; i++) {
-    const d = addDays(today, i);
-    const dStr = ymd(d);
-    const dayEvents = state.calendarEvents.filter((ev) => eventDateKey(ev) === dStr);
-    const hasGoogle = dayEvents.some((ev) => ev.cal === 'Google');
-    const hasOutlook = dayEvents.some((ev) => ev.cal === 'Outlook');
-
-    const pill = el('button', `day-pill${state.selectedScheduleDate === dStr ? ' active' : ''}`);
-    pill.type = 'button';
-    pill.append(
-      el('span', 'day-wk', i === 0 ? '今' : weekdayShort(d).replace('周', '')),
-      el('span', 'day-num', String(d.getDate())),
-    );
-    const dots = el('span', 'ev-dots');
-    if (hasGoogle) dots.appendChild(el('i', 'ev-dot google'));
-    if (hasOutlook) dots.appendChild(el('i', 'ev-dot outlook'));
-    pill.appendChild(dots);
-    pill.addEventListener('click', () => store.setSelectedScheduleDate(dStr));
-    weekStrip.appendChild(pill);
+  const notice = snapshotNotice(['calendar_events']);
+  if (notice) calCard.appendChild(notice);
+  if (!state.isDemo && state.calendarError) {
+    calCard.appendChild(el('div', 'notice bad', `日历读取出错：${state.calendarError}`));
   }
-  calCard.appendChild(weekStrip);
-
-  // Selected day's events
-  const selectedEvents = state.calendarEvents.filter((ev) => eventDateKey(ev) === state.selectedScheduleDate);
-  if (!selectedEvents.length) {
-    calCard.appendChild(el('p', 'empty-msg mt-sm', `${state.selectedScheduleDate === todayStr ? '今天' : md(state.selectedScheduleDate)} 暂无日程。`));
-  } else {
-    const evList = el('div', 'sched-list mt-sm');
-    for (const ev of selectedEvents) {
-      const row = el('div', 'sched-row');
-      const timeStr = ev.allDay ? '全天' : (hm(ev.start) || '—');
-      const endStr = !ev.allDay && ev.end ? hm(ev.end) : '';
-      const timeCol = el('div', 'sched-time');
-      timeCol.append(el('span', '', timeStr));
-      if (endStr) timeCol.append(el('small', '', endStr));
-
-      const bodyCol = el('div', 'sched-body');
-      bodyCol.append(el('div', 'sched-title', ev.title));
-      if (ev.location) bodyCol.append(el('div', 'sched-loc', ev.location));
-
-      const tag = el('span', `cal-pill ${String(ev.cal || '').toLowerCase()}`, ev.cal || 'Cal');
-      row.append(timeCol, bodyCol, tag);
-      evList.appendChild(row);
-    }
-    calCard.appendChild(evList);
+  if (invalid > 0) {
+    calCard.appendChild(el('div', 'notice', `有 ${invalid}/${total} 条日程的时间格式无法识别，已跳过。`));
   }
 
-  // Collapsible 7-day overview
-  if (state.calendarEvents.length) {
-    const ov = document.createElement('details');
-    ov.className = 'goal-add-details';
-    const sm = document.createElement('summary');
-    sm.textContent = `未来 7 天全部日程 (${state.calendarEvents.length})`;
-    ov.appendChild(sm);
-    const list = el('div', 'sched-list mt-sm');
-    for (const ev of state.calendarEvents.slice(0, 20)) {
-      const row = el('div', 'sched-row compact');
-      const dateStr = eventDateKey(ev);
-      const tCol = el('div', 'sched-time', `${md(dateStr)} ${ev.allDay ? '全天' : hm(ev.start)}`);
-      const bCol = el('div', 'sched-body', ev.title);
-      const tag = el('span', `cal-pill ${String(ev.cal || '').toLowerCase()}`, ev.cal || 'Cal');
-      row.append(tCol, bCol, tag);
-      list.appendChild(row);
-    }
-    ov.appendChild(list);
-    calCard.appendChild(ov);
-  }
+  const nav = el('div', 'cal-nav');
+  const prevBtn = el('button', 'cal-nav-btn', '‹');
+  prevBtn.type = 'button';
+  prevBtn.setAttribute('aria-label', '往前');
+  prevBtn.addEventListener('click', () => store.shiftCal(-1));
+  const nextBtn = el('button', 'cal-nav-btn', '›');
+  nextBtn.type = 'button';
+  nextBtn.setAttribute('aria-label', '往后');
+  nextBtn.addEventListener('click', () => store.shiftCal(1));
+  const todayBtn = el('button', 'btn sm', '今天');
+  todayBtn.type = 'button';
+  todayBtn.addEventListener('click', () => {
+    calScrollTop = null;
+    store.calToday();
+  });
+  nav.append(prevBtn, el('span', 'cal-range', rangeLabel(days)), nextBtn, todayBtn);
+  calCard.appendChild(nav);
+
+  const gridBox = el('div', 'cal-box');
+  calCard.appendChild(gridBox);
   frag.appendChild(calCard);
 
-  // === Card 2: Daily Routine (Resets each day automatically) ===
+  // === Card 2: Agenda list for the visible range ===
+  const visible = eventsInRange(events, days);
+  const agCard = el('section', 'card');
+  const agHead = el('div', 'card-head');
+  agHead.append(el('h2', 'card-title', '日程列表'), el('span', 'card-sub', `${rangeLabel(days)} · ${visible.length} 条`));
+  agCard.appendChild(agHead);
+  if (!visible.length) {
+    agCard.appendChild(el('p', 'empty-msg', total ? '这段时间没有日程。' : '还没有读取到任何日程。'));
+  } else {
+    for (const d of days) {
+      const dKey = ymd(d);
+      const dayEvents = visible.filter((ev) => {
+        const startKey = ymd(ev.start);
+        return startKey === dKey || (d === days[0] && startKey < dKey);
+      });
+      if (!dayEvents.length) continue;
+      agCard.appendChild(el('div', `sched-day-label${dKey === todayStr ? ' today' : ''}`, `${md(dKey)} ${weekdayShort(d)}${dKey === todayStr ? ' · 今天' : ''}`));
+      const list = el('div', 'sched-list');
+      for (const ev of dayEvents) {
+        const row = el('button', 'sched-row sched-btn');
+        row.type = 'button';
+        const timeCol = el('div', 'sched-time');
+        if (ev.allDay) {
+          timeCol.append(el('span', '', '全天'));
+        } else {
+          timeCol.append(el('span', '', clock(ev.start)), el('small', '', clock(ev.end)));
+        }
+        const bodyCol = el('div', 'sched-body');
+        bodyCol.append(el('div', 'sched-title', ev.title));
+        if (ev.location) bodyCol.append(el('div', 'sched-loc', ev.location));
+        row.append(timeCol, bodyCol, el('span', `cal-pill ${ev.calKey}`, ev.calLabel));
+        row.addEventListener('click', () => openEventSheet(ev));
+        list.appendChild(row);
+      }
+      agCard.appendChild(list);
+    }
+  }
+  frag.appendChild(agCard);
+
+  viewSchedule.replaceChildren(frag);
+  const scroller = renderTimeGrid(gridBox, {
+    days,
+    events,
+    view: state.calView,
+    now,
+    onEventTap: openEventSheet,
+  });
+  if (calScrollTop === null) calScrollTop = defaultScrollTop(days, events, now);
+  scroller.scrollTop = calScrollTop;
+  scroller.addEventListener('scroll', () => { calScrollTop = scroller.scrollTop; }, { passive: true });
+}
+
+function renderTodoView() {
+  const todayStr = ymd(new Date());
+  const frag = document.createDocumentFragment();
+
+  const notice = snapshotNotice(['todos', 'routines']);
+  if (notice) {
+    const wrap = el('section', 'card');
+    wrap.appendChild(notice);
+    frag.appendChild(wrap);
+  }
+
+  // === Card 1: Todo List + Google Calendar Push Reminder ===
+  const tdCard = el('section', 'card');
+  const openCount = state.todos.filter((t) => !t.done).length;
+  const doneCount = state.todos.filter((t) => t.done).length;
+  const tdHead = el('div', 'card-head');
+  tdHead.append(el('h2', 'card-title', '待办清单'));
+
+  const tdSeg = el('div', 'seg-ctrl');
+  const btnOpen = el('button', `seg-btn${state.todoFilter === 'open' ? ' active' : ''}`, `待办 ${openCount}`);
+  btnOpen.type = 'button';
+  btnOpen.addEventListener('click', () => store.setTodoFilter('open'));
+  const btnDone = el('button', `seg-btn${state.todoFilter === 'done' ? ' active' : ''}`, `已完成 ${doneCount}`);
+  btnDone.type = 'button';
+  btnDone.addEventListener('click', () => store.setTodoFilter('done'));
+  tdSeg.append(btnOpen, btnDone);
+  tdHead.appendChild(tdSeg);
+  tdCard.appendChild(tdHead);
+
+  // Quick Todo Add Form
+  const tdForm = el('form', 'todo-form');
+  tdForm.autocomplete = 'off';
+  const tdTopRow = el('div', 'quick-row');
+  const tdTitle = document.createElement('input');
+  tdTitle.type = 'text';
+  tdTitle.className = 'field-input';
+  tdTitle.placeholder = '添加待办事项…';
+  const tdSubmit = el('button', 'btn primary', '添加');
+  tdSubmit.type = 'submit';
+  tdTopRow.append(tdTitle, tdSubmit);
+
+  const tdOptsDet = document.createElement('details');
+  tdOptsDet.className = 'todo-opts-details';
+  tdOptsDet.open = todoOptsOpen;
+  tdOptsDet.addEventListener('toggle', () => { todoOptsOpen = tdOptsDet.open; });
+  const tdOptsSum = document.createElement('summary');
+  tdOptsSum.textContent = '截止时间 · 关联活动 · 推送日历提醒';
+  tdOptsDet.appendChild(tdOptsSum);
+
+  const tdOptsBody = el('div', 'todo-opts-body');
+  const tdDtRow = el('div', 'sheet-datetime-row');
+  const tdDueDate = document.createElement('input');
+  tdDueDate.type = 'date';
+  tdDueDate.className = 'field-input';
+  tdDueDate.value = todayStr;
+  const tdDueTime = document.createElement('input');
+  tdDueTime.type = 'time';
+  tdDueTime.className = 'field-input';
+  tdDueTime.value = '18:00';
+  tdDtRow.append(tdDueDate, tdDueTime);
+
+  const tdActSelect = document.createElement('select');
+  tdActSelect.className = 'field-input';
+  tdActSelect.innerHTML = '<option value="">关联活动（可选，方便完成后记时）</option>';
+  getAllActivities().forEach((a) => {
+    const o = document.createElement('option');
+    o.value = a.name;
+    o.textContent = `${a.emoji} ${a.name}`;
+    tdActSelect.appendChild(o);
+  });
+
+  const tdCalLbl = el('label', 'cal-push-check');
+  const tdCalChk = document.createElement('input');
+  tdCalChk.type = 'checkbox';
+  tdCalLbl.append(tdCalChk, el('span', '', '🔔 同时推送到 Google 日历提醒（到点 iPhone 原生通知）'));
+
+  tdOptsBody.append(tdDtRow, tdActSelect, tdCalLbl);
+  tdOptsDet.appendChild(tdOptsBody);
+  tdForm.append(tdTopRow, tdOptsDet);
+
+  tdForm.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const title = tdTitle.value.trim();
+    if (!title) return;
+    const pushCal = tdCalChk.checked;
+    const dueD = tdOptsDet.open || pushCal ? tdDueDate.value : '';
+    const dueT = tdOptsDet.open || pushCal ? tdDueTime.value : '';
+    if (pushCal && (!dueD || !dueT)) {
+      showToast('推送日历提醒需要设置日期和时间', 'bad');
+      return;
+    }
+    tdSubmit.disabled = true;
+    const ok = await store.saveTodo(
+      {
+        title,
+        dueDate: dueD,
+        dueTime: dueT,
+        activity: tdActSelect.value,
+      },
+      pushCal,
+      { onToast: showToast },
+    );
+    tdSubmit.disabled = false;
+    if (ok) {
+      tdTitle.value = '';
+      tdCalChk.checked = false;
+      todoOptsOpen = false;
+    }
+  });
+  tdCard.appendChild(tdForm);
+
+  // Filtered Todos List
+  const visibleTodos = state.todos.filter((t) => (state.todoFilter === 'done' ? t.done : !t.done));
+  if (!visibleTodos.length) {
+    tdCard.appendChild(el('p', 'empty-msg mt-sm', state.todoFilter === 'done' ? '还没有已完成的待办。' : '待办清空啦！'));
+  } else {
+    const tdList = el('div', 'check-list mt-sm');
+    for (const td of visibleTodos) {
+      const row = el('div', `check-row${td.done ? ' is-done' : ''}`);
+      const chkBtn = el('button', 'chk-btn');
+      chkBtn.type = 'button';
+      chkBtn.setAttribute('aria-pressed', String(td.done));
+
+      const textCol = el('div', 'chk-text-col');
+      textCol.appendChild(el('span', 'chk-title', td.title));
+      const metaBits = [];
+      if (td.dueDate) metaBits.push(`${md(dateKeyOf(td.dueDate) || td.dueDate)}${td.dueTime ? ` ${td.dueTime}` : ''}`);
+      if (td.calendarEventId) metaBits.push('🔔 日历提醒');
+      if (td.activity) metaBits.push(`${activityEmoji(td.activity)} ${td.activity}`);
+      if (metaBits.length) {
+        textCol.appendChild(el('span', 'chk-meta', metaBits.join(' · ')));
+      }
+
+      chkBtn.append(el('span', 'chk-box', td.done ? '✓' : ''), textCol);
+      chkBtn.addEventListener('click', async () => {
+        const nowDone = await store.toggleTodoDone(td, { onToast: showToast });
+        if (nowDone) {
+          const targetAct = td.activity || 'Research';
+          showToast(`已完成：${td.title}`, 'ok', {
+            label: '顺手记时 →',
+            onClick: () => {
+              store.setTab('log');
+              store.openSheet(targetAct, td.title);
+            },
+          });
+        }
+      });
+
+      const right = el('div', 'chk-actions');
+      if (!td.done) {
+        const logBtn = el('button', 'mini-act-chip', '⏱️');
+        logBtn.type = 'button';
+        logBtn.title = '顺手记时';
+        logBtn.style.setProperty('--act-c', td.activity ? activityColor(td.activity) : 'var(--accent)');
+        logBtn.addEventListener('click', () => {
+          store.openSheet(td.activity || 'Research', td.title);
+        });
+        right.appendChild(logBtn);
+      }
+      const delBtn = el('button', 'del-btn compact', '×');
+      delBtn.type = 'button';
+      delBtn.addEventListener('click', () => {
+        armDeleteButton(delBtn, () => store.removeTodo(td, { onToast: showToast }));
+      });
+      right.appendChild(delBtn);
+
+      row.append(chkBtn, right);
+      tdList.appendChild(row);
+    }
+    tdCard.appendChild(tdList);
+  }
+  frag.appendChild(tdCard);
+
+  // === Card 2: Daily Routine (resets each day automatically) ===
   const rtCard = el('section', 'card');
   const doneToday = state.routines.filter((r) => r.lastDoneDate === todayStr).length;
   const rtHead = el('div', 'card-head');
@@ -991,169 +1234,7 @@ function renderScheduleView() {
   rtCard.appendChild(rtDet);
   frag.appendChild(rtCard);
 
-  // === Card 3: Todo List + Google Calendar Push Reminder ===
-  const tdCard = el('section', 'card');
-  const openCount = state.todos.filter((t) => !t.done).length;
-  const doneCount = state.todos.filter((t) => t.done).length;
-  const tdHead = el('div', 'card-head');
-  tdHead.append(el('h2', 'card-title', '待办清单'));
-
-  const tdSeg = el('div', 'seg-ctrl');
-  const btnOpen = el('button', `seg-btn${state.todoFilter === 'open' ? ' active' : ''}`, `待办 ${openCount}`);
-  btnOpen.type = 'button';
-  btnOpen.addEventListener('click', () => store.setTodoFilter('open'));
-  const btnDone = el('button', `seg-btn${state.todoFilter === 'done' ? ' active' : ''}`, `已完成 ${doneCount}`);
-  btnDone.type = 'button';
-  btnDone.addEventListener('click', () => store.setTodoFilter('done'));
-  tdSeg.append(btnOpen, btnDone);
-  tdHead.appendChild(tdSeg);
-  tdCard.appendChild(tdHead);
-
-  // Quick Todo Add Form
-  const tdForm = el('form', 'todo-form');
-  tdForm.autocomplete = 'off';
-  const tdTopRow = el('div', 'quick-row');
-  const tdTitle = document.createElement('input');
-  tdTitle.type = 'text';
-  tdTitle.className = 'field-input';
-  tdTitle.placeholder = '添加待办事项…';
-  const tdSubmit = el('button', 'btn primary', '添加');
-  tdSubmit.type = 'submit';
-  tdTopRow.append(tdTitle, tdSubmit);
-
-  const tdOptsDet = document.createElement('details');
-  tdOptsDet.className = 'todo-opts-details';
-  tdOptsDet.open = todoOptsOpen;
-  tdOptsDet.addEventListener('toggle', () => { todoOptsOpen = tdOptsDet.open; });
-  const tdOptsSum = document.createElement('summary');
-  tdOptsSum.textContent = '截止时间 · 关联活动 · 推送日历提醒';
-  tdOptsDet.appendChild(tdOptsSum);
-
-  const tdOptsBody = el('div', 'todo-opts-body');
-  const tdDtRow = el('div', 'sheet-datetime-row');
-  const tdDueDate = document.createElement('input');
-  tdDueDate.type = 'date';
-  tdDueDate.className = 'field-input';
-  tdDueDate.value = state.selectedScheduleDate || todayStr;
-  const tdDueTime = document.createElement('input');
-  tdDueTime.type = 'time';
-  tdDueTime.className = 'field-input';
-  tdDueTime.value = '18:00';
-  tdDtRow.append(tdDueDate, tdDueTime);
-
-  const tdActSelect = document.createElement('select');
-  tdActSelect.className = 'field-input';
-  tdActSelect.innerHTML = '<option value="">关联活动（可选，方便完成后记时）</option>';
-  getAllActivities().forEach((a) => {
-    const o = document.createElement('option');
-    o.value = a.name;
-    o.textContent = `${a.emoji} ${a.name}`;
-    tdActSelect.appendChild(o);
-  });
-
-  const tdCalLbl = el('label', 'cal-push-check');
-  const tdCalChk = document.createElement('input');
-  tdCalChk.type = 'checkbox';
-  tdCalLbl.append(tdCalChk, el('span', '', '🔔 同时推送到 Google 日历提醒（到点 iPhone 原生通知）'));
-
-  tdOptsBody.append(tdDtRow, tdActSelect, tdCalLbl);
-  tdOptsDet.appendChild(tdOptsBody);
-  tdForm.append(tdTopRow, tdOptsDet);
-
-  tdForm.addEventListener('submit', async (ev) => {
-    ev.preventDefault();
-    const title = tdTitle.value.trim();
-    if (!title) return;
-    const pushCal = tdCalChk.checked;
-    const dueD = tdOptsDet.open || pushCal ? tdDueDate.value : '';
-    const dueT = tdOptsDet.open || pushCal ? tdDueTime.value : '';
-    if (pushCal && (!dueD || !dueT)) {
-      showToast('推送日历提醒需要设置日期和时间', 'bad');
-      return;
-    }
-    tdSubmit.disabled = true;
-    const ok = await store.saveTodo(
-      {
-        title,
-        dueDate: dueD,
-        dueTime: dueT,
-        activity: tdActSelect.value,
-      },
-      pushCal,
-      { onToast: showToast },
-    );
-    tdSubmit.disabled = false;
-    if (ok) {
-      tdTitle.value = '';
-      tdCalChk.checked = false;
-      todoOptsOpen = false;
-    }
-  });
-  tdCard.appendChild(tdForm);
-
-  // Filtered Todos List
-  const visibleTodos = state.todos.filter((t) => (state.todoFilter === 'done' ? t.done : !t.done));
-  if (!visibleTodos.length) {
-    tdCard.appendChild(el('p', 'empty-msg mt-sm', state.todoFilter === 'done' ? '还没有已完成的待办。' : '待办清空啦！'));
-  } else {
-    const tdList = el('div', 'check-list mt-sm');
-    for (const td of visibleTodos) {
-      const row = el('div', `check-row${td.done ? ' is-done' : ''}`);
-      const chkBtn = el('button', 'chk-btn');
-      chkBtn.type = 'button';
-      chkBtn.setAttribute('aria-pressed', String(td.done));
-
-      const textCol = el('div', 'chk-text-col');
-      textCol.appendChild(el('span', 'chk-title', td.title));
-      const metaBits = [];
-      if (td.dueDate) metaBits.push(`${md(td.dueDate)}${td.dueTime ? ` ${td.dueTime}` : ''}`);
-      if (td.calendarEventId) metaBits.push('🔔 日历提醒');
-      if (td.activity) metaBits.push(`${activityEmoji(td.activity)} ${td.activity}`);
-      if (metaBits.length) {
-        textCol.appendChild(el('span', 'chk-meta', metaBits.join(' · ')));
-      }
-
-      chkBtn.append(el('span', 'chk-box', td.done ? '✓' : ''), textCol);
-      chkBtn.addEventListener('click', async () => {
-        const nowDone = await store.toggleTodoDone(td, { onToast: showToast });
-        if (nowDone) {
-          const targetAct = td.activity || 'Research';
-          showToast(`已完成：${td.title}`, 'ok', {
-            label: '顺手记时 →',
-            onClick: () => {
-              store.setTab('log');
-              store.openSheet(targetAct, td.title);
-            },
-          });
-        }
-      });
-
-      const right = el('div', 'chk-actions');
-      if (!td.done) {
-        const logBtn = el('button', 'mini-act-chip', '⏱️');
-        logBtn.type = 'button';
-        logBtn.title = '顺手记时';
-        logBtn.style.setProperty('--act-c', td.activity ? activityColor(td.activity) : 'var(--accent)');
-        logBtn.addEventListener('click', () => {
-          store.openSheet(td.activity || 'Research', td.title);
-        });
-        right.appendChild(logBtn);
-      }
-      const delBtn = el('button', 'del-btn compact', '×');
-      delBtn.type = 'button';
-      delBtn.addEventListener('click', () => {
-        armDeleteButton(delBtn, () => store.removeTodo(td, { onToast: showToast }));
-      });
-      right.appendChild(delBtn);
-
-      row.append(chkBtn, right);
-      tdList.appendChild(row);
-    }
-    tdCard.appendChild(tdList);
-  }
-  frag.appendChild(tdCard);
-
-  viewSchedule.replaceChildren(frag);
+  viewTodo.replaceChildren(frag);
 }
 
 function renderChildSessions(parentSession, kidsMap, depth = 0) {
@@ -1487,15 +1568,28 @@ function renderAll() {
     btn.setAttribute('aria-selected', String(active));
   });
 
-  viewLog.hidden = state.tab !== 'log';
-  viewSchedule.hidden = state.tab !== 'schedule';
-  viewAgents.hidden = state.tab !== 'agents';
-  viewStats.hidden = state.tab !== 'stats';
+  const views = {
+    log: [viewLog, renderLogView],
+    schedule: [viewSchedule, renderScheduleView],
+    todo: [viewTodo, renderTodoView],
+    agents: [viewAgents, renderAgentsView],
+    stats: [viewStats, renderStatsView],
+  };
+  for (const [key, [view]] of Object.entries(views)) view.hidden = state.tab !== key;
 
-  if (state.tab === 'log') renderLogView();
-  else if (state.tab === 'schedule') renderScheduleView();
-  else if (state.tab === 'agents') renderAgentsView();
-  else if (state.tab === 'stats') renderStatsView();
+  const [activeView, renderActive] = views[state.tab] || views.log;
+  try {
+    renderActive();
+  } catch (err) {
+    // Show the error instead of leaving a blank page, so it can be reported.
+    console.error(err);
+    const card = el('section', 'card');
+    card.append(
+      el('div', 'notice bad', `这个页面渲染出错了：${err && err.message ? err.message : err}`),
+      el('p', 'empty-msg', '可以截图发给 Claude 排查。'),
+    );
+    activeView.replaceChildren(card);
+  }
 
   renderSheet();
   renderEditSheet();
@@ -1545,6 +1639,9 @@ btnSettings.addEventListener('click', openSettings);
 demoBanner.addEventListener('click', openSettings);
 settingsClose.addEventListener('click', closeSettings);
 settingsBackdrop.addEventListener('click', closeSettings);
+
+eventClose.addEventListener('click', closeEventSheet);
+eventBackdrop.addEventListener('click', closeEventSheet);
 
 sheetClose.addEventListener('click', () => store.closeSheet());
 sheetBackdrop.addEventListener('click', () => store.closeSheet());
@@ -1743,8 +1840,17 @@ let ptrStartY = 0;
 let ptrPulling = false;
 let ptrDistance = 0;
 
+// True when the touch starts inside an inner scroller (e.g. the calendar grid)
+// that is not at its top, so dragging down there scrolls it instead of refreshing.
+function insideScrolledChild(target) {
+  for (let n = target; n && n !== appMain; n = n.parentElement) {
+    if (n.scrollTop > 0) return true;
+  }
+  return false;
+}
+
 appMain.addEventListener('touchstart', (ev) => {
-  if (appMain.scrollTop <= 0 && ev.touches.length === 1 && !state.syncing) {
+  if (appMain.scrollTop <= 0 && ev.touches.length === 1 && !state.syncing && !insideScrolledChild(ev.target)) {
     ptrStartY = ev.touches[0].clientY;
     ptrPulling = true;
     ptrDistance = 0;

@@ -14,8 +14,8 @@ Zero-build architecture using native ES Modules, CSS custom properties, and pure
 
 ## File Map
 
-- `index.html`: App shell, iOS `apple-mobile-web-app-capable` tags, 4-Tab bottom bar (`记录`, `日程`, `工作台`, `统计`), bottom sheets (`#duration-sheet`, `#edit-entry-sheet`), and modals (`#activity-modal`, `#settings-modal`).
-- `styles.css`: Mobile-first styling with Starry Night (`#13152c`) and Warm Paper (`#f6f1e7`) themes, `env(safe-area-inset-*)` padding, horizontal swipe category rails, embedded scrollable recent entries, 7-day schedule strip, and 30-day heatmap grid.
+- `index.html`: App shell, iOS `apple-mobile-web-app-capable` tags, 5-Tab bottom bar (`记录`, `日程`, `待办`, `工作台`, `统计`), bottom sheets (`#duration-sheet`, `#edit-entry-sheet`, `#event-sheet`), and modals (`#activity-modal`, `#settings-modal`).
+- `styles.css`: Mobile-first styling with Starry Night (`#13152c`) and Warm Paper (`#f6f1e7`) themes, `env(safe-area-inset-*)` padding, horizontal swipe category rails, embedded scrollable recent entries, 0–24h time-grid calendar (`.cal-*`), and 30-day heatmap grid.
 - `manifest.json` & `icons/`: Standalone PWA manifest and crisp PNG/SVG icons.
 - `sw.js`: Network-first same-origin Service Worker (`CACHE_NAME = 'wfh-pwa-vN'`; read the current value from `sw.js`). **Bump `CACHE_NAME` whenever frontend files change** so iPhone home-screen PWAs pick up updates promptly.
 - `js/presets.js`: 4 default categories (`Work` yellow, `Life` blue, `Joy` red + purple `DJing`, `Travel` green + ✈️ `Travel`), 18 preset activities with Chinese aliases, dynamic custom-activity registry, and local-timezone date helpers (`ymd`, `formatLocalIso`, `dur`, `sdur`, `ago`, `fmtTokens`).
@@ -23,9 +23,10 @@ Zero-build architecture using native ES Modules, CSS custom properties, and pure
 - `js/mock.js`: 30-day realistic demo data generator anchored to today.
 - `js/api.js`: `localStorage` config persistence, `fetchSnapshot`, Apps Script `POST` wrappers, and `parseClaudeExportJson`.
 - `js/stats.js`: Category-sorted `computeTimeSplit`, `computeTimeTotal`, `computeGoalProgress` (streaks), `computePeriodAnalytics` (`this_week` / `last_week` / `last_30d`), `computeTimeTrend` (`category` / `activity`), `computeActivityHeatmap` (30 days), `computeUsageSummary`, and `groupSessions`.
+- `js/calendar.js`: Calendar event normalization (accepts ISO/UTC/offset/zone-less/Google-API `{dateTime,date}` shapes, converted to the phone's local time), 3-day/week day ranges, overlap layout, and the time-grid renderer `renderTimeGrid`.
 - `js/charts.js`: Pure SVG renderers (`renderDonut`, `renderCategoryBar`, `renderTimeTrend`, `renderHeatmap`, `renderUsageChart`) with touch-friendly tooltips and `-webkit-user-select: none`.
 - `js/state.js`: Optimistic UI store with rollback on API errors.
-- `js/app.js`: View renderers, modals, pull-to-refresh, theme switcher, and event wiring.
+- `js/app.js`: View renderers (`日程` = time-grid calendar + agenda list; `待办` = to-do list + daily Routine), per-tab error boundary, modals, pull-to-refresh, theme switcher, and event wiring.
 
 ## Path & Deployment Rules
 
