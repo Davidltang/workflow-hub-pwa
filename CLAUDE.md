@@ -17,7 +17,7 @@ Zero-build architecture using native ES Modules, CSS custom properties, and pure
 - `index.html`: App shell, iOS `apple-mobile-web-app-capable` tags, 4-Tab bottom bar (`记录`, `日程`, `工作台`, `统计`), bottom sheets (`#duration-sheet`, `#edit-entry-sheet`), and modals (`#activity-modal`, `#settings-modal`).
 - `styles.css`: Mobile-first styling with Starry Night (`#13152c`) and Warm Paper (`#f6f1e7`) themes, `env(safe-area-inset-*)` padding, horizontal swipe category rails, embedded scrollable recent entries, 7-day schedule strip, and 30-day heatmap grid.
 - `manifest.json` & `icons/`: Standalone PWA manifest and crisp PNG/SVG icons.
-- `sw.js`: Network-first same-origin Service Worker (`CACHE_NAME = 'wfh-pwa-v3'`). **Bump `CACHE_NAME` whenever frontend files change** so iPhone home-screen PWAs pick up updates promptly.
+- `sw.js`: Network-first same-origin Service Worker (`CACHE_NAME = 'wfh-pwa-vN'`; read the current value from `sw.js`). **Bump `CACHE_NAME` whenever frontend files change** so iPhone home-screen PWAs pick up updates promptly.
 - `js/presets.js`: 4 default categories (`Work` yellow, `Life` blue, `Joy` red + purple `DJing`, `Travel` green + ✈️ `Travel`), 18 preset activities with Chinese aliases, dynamic custom-activity registry, and local-timezone date helpers (`ymd`, `formatLocalIso`, `dur`, `sdur`, `ago`, `fmtTokens`).
 - `js/parser.js`: Bilingual shorthand parser (`科研 90`, `睡觉 7h`, `DJ 45m`, `昨天 散步 30分钟`, `旅行 2h`).
 - `js/mock.js`: 30-day realistic demo data generator anchored to today.
@@ -33,6 +33,17 @@ Zero-build architecture using native ES Modules, CSS custom properties, and pure
 - Pushing to `main` automatically deploys to GitHub Pages (usually live within ~30 seconds).
 - Use `font-size: 16px` on form inputs/selects so iOS Safari does not auto-zoom on focus.
 - Keep UI copy in **Chinese**, while keeping preset activity names in **English** (`Research`, `Study`, `Sleep`, `DJing`, `Travel`, etc.) and iOS/Mac/GitHub/Google menu terms in English.
+
+## Change Checklist (every change, Mac or cloud)
+
+1. **Before editing**: `git fetch origin && git rebase origin/main`; both the Mac and cloud sessions push to `main`.
+2. **New files**: reference any new JS or asset file with a relative `./` path **and** add it to the `ASSETS` list in `sw.js`, or the first offline launch will miss it.
+3. **Theme colors**: the Warm Paper (light) variables are defined twice in `styles.css`, in the `@media (prefers-color-scheme: light)` block and in `:root[data-theme="paper"]`; change both together.
+4. **Cache version**: bump `CACHE_NAME` in `sw.js` by +1 when any frontend file changes (HTML, CSS, JS, `manifest.json`, `icons/`). Docs-only changes (`CLAUDE.md`, `README.md`) do not need a bump.
+5. **Syntax check**: if Node is available, syntax-check every changed JS file as an ES module before pushing. With zero build, a single syntax error blanks the whole app.
+6. **Publish**: commit, then `git push origin HEAD:main` (see the Cloud sessions rule above).
+7. **Backend changes**: `backend/` is not in the repository. If a request needs a new Apps Script action, Sheet tab or column, say so first, then paste the required `Code.gs` changes in chat for the user to apply on `script.google.com`. Never commit backend code.
+8. **Report back** after every push: what changed, the commit hash, the new `CACHE_NAME`, and a reminder to reopen the home-screen PWA after about 30 seconds.
 
 ## Live Backend API Contract (Google Apps Script, Version 2)
 
