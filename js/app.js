@@ -1065,8 +1065,8 @@ function renderScheduleView() {
     const title = tdTitle.value.trim();
     if (!title) return;
     const pushCal = tdCalChk.checked;
-    const dueD = todoOptsDet.open || pushCal ? tdDueDate.value : '';
-    const dueT = todoOptsDet.open || pushCal ? tdDueTime.value : '';
+    const dueD = tdOptsDet.open || pushCal ? tdDueDate.value : '';
+    const dueT = tdOptsDet.open || pushCal ? tdDueTime.value : '';
     if (pushCal && (!dueD || !dueT)) {
       showToast('推送日历提醒需要设置日期和时间', 'bad');
       return;
