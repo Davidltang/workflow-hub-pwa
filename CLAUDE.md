@@ -10,6 +10,7 @@ Zero-build architecture using native ES Modules, CSS custom properties, and pure
 - User credentials (`WORKFLOW_HUB_URL` and `HUB_TOKEN`) live strictly in browser `localStorage` under `wfh_config_v1` (configured via the in-app Settings modal).
 - If no URL/token is configured, the app runs in **Demo Mode** (`js/mock.js`, persisted in `localStorage` under `wfh_demo_state_v2`).
 - **Syncing with Mac / Antigravity**: Always pull (`git pull`) before editing if working after another session, and commit + push cleanly to `main` after every completed change so both mobile/cloud Claude Code and desktop tools stay conflict-free.
+- **Cloud sessions (Claude Code on the web / Claude iOS app)**: The user often sends requests from the phone while the Mac is asleep, and GitHub Pages deploys only from `main`. After every completed change, commit and publish straight to `main` with `git push origin HEAD:main`, even if the session started on its own branch; do not leave work only on a session branch or wait for a PR. If the push is rejected because `main` moved, run `git fetch origin main && git rebase origin/main` and push again. `backend/` and the user's global `~/.claude/CLAUDE.md` are not available in the cloud; frontend-only changes need neither.
 
 ## File Map
 
