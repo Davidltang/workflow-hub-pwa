@@ -1,4 +1,4 @@
-const CACHE_NAME = 'wfh-pwa-v5';
+const CACHE_NAME = 'wfh-pwa-v6';
 const ASSETS = [
   './',
   './index.html',
@@ -41,8 +41,14 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
+  // Network-first, and always revalidate with the server (bypassing the HTTP
+  // cache) so a new push to main shows up on the next launch.
+  const fresh = req.mode === 'navigate'
+    ? fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' })
+    : fetch(req, { cache: 'no-cache' });
+
   event.respondWith(
-    fetch(req)
+    fresh
       .then((res) => {
         if (res && res.ok) {
           const clone = res.clone();

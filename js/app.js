@@ -143,6 +143,7 @@ const btnClearConn = document.getElementById('btn-clear-conn');
 const btnResetDemo = document.getElementById('btn-reset-demo');
 const btnImportJson = document.getElementById('btn-import-json');
 const importJsonFile = document.getElementById('import-json-file');
+const appVersionEl = document.getElementById('app-version');
 
 // Toast refs
 const toastEl = document.getElementById('toast');
@@ -1597,7 +1598,22 @@ function renderAll() {
 }
 
 // Settings Modal helpers
+function showAppVersion() {
+  if (!window.caches) return;
+  caches
+    .keys()
+    .then((keys) => {
+      const versions = keys
+        .map((k) => /^wfh-pwa-v(\d+)$/.exec(k))
+        .filter(Boolean)
+        .map((m) => Number(m[1]));
+      appVersionEl.textContent = versions.length ? `当前版本：v${Math.max(...versions)}` : '';
+    })
+    .catch(() => {});
+}
+
 function openSettings() {
+  showAppVersion();
   cfgUrl.value = state.config.hubUrl;
   cfgToken.value = state.config.token;
   cfgTheme.value = state.theme;
@@ -1907,8 +1923,32 @@ if (
   'serviceWorker' in navigator &&
   (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')
 ) {
+  // When a new service worker takes over (a new push was deployed), reload once so
+  // the new code is used. Skip it on the very first install and while typing.
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  let reloadingForUpdate = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloadingForUpdate) return;
+    const active = document.activeElement;
+    if (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) {
+      showToast('新版本已就绪', 'ok', { label: '刷新', onClick: () => window.location.reload() });
+      return;
+    }
+    reloadingForUpdate = true;
+    window.location.reload();
+  });
+
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.serviceWorker
+      .register('./sw.js')
+      .then((reg) => {
+        // Home-screen apps often resume from the background instead of relaunching,
+        // so also check for a new version whenever the app comes back to the foreground.
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') reg.update().catch(() => {});
+        });
+      })
+      .catch(() => {});
   });
 }
 
