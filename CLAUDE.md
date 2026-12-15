@@ -1,0 +1,52 @@
+# Personal Workflow Hub PWA — Claude Code Guide
+
+Mobile-first Progressive Web App deployed on GitHub Pages: `https://davidltang.github.io/workflow-hub-pwa/`.
+Zero-build architecture using native ES Modules, CSS custom properties, and pure inline SVG (no Node/npm/bundler required).
+
+## Security & Collaboration Rules (Read First)
+
+- **NEVER** commit secrets, `HUB_TOKEN`, `WORKFLOW_HUB_URL`, personal Google Sheet IDs, Outlook ICS URLs, or personal data exports (`claude_export.json`) to this public repository.
+- Local `backend/` (`Code.gs`, `collect_agents.py`, `sync_to_hub.sh`, `import_claude_export.py`) is intentionally excluded via `.gitignore` and stays only on the user's Mac.
+- User credentials (`WORKFLOW_HUB_URL` and `HUB_TOKEN`) live strictly in browser `localStorage` under `wfh_config_v1` (configured via the in-app Settings modal).
+- If no URL/token is configured, the app runs in **Demo Mode** (`js/mock.js`, persisted in `localStorage` under `wfh_demo_state_v2`).
+- **Syncing with Mac / Antigravity**: Always pull (`git pull`) before editing if working after another session, and commit + push cleanly to `main` after every completed change so both mobile/cloud Claude Code and desktop tools stay conflict-free.
+
+## File Map
+
+- `index.html`: App shell, iOS `apple-mobile-web-app-capable` tags, 4-Tab bottom bar (`记录`, `日程`, `工作台`, `统计`), bottom sheets (`#duration-sheet`, `#edit-entry-sheet`), and modals (`#activity-modal`, `#settings-modal`).
+- `styles.css`: Mobile-first styling with Starry Night (`#13152c`) and Warm Paper (`#f6f1e7`) themes, `env(safe-area-inset-*)` padding, horizontal swipe category rails, embedded scrollable recent entries, 7-day schedule strip, and 30-day heatmap grid.
+- `manifest.json` & `icons/`: Standalone PWA manifest and crisp PNG/SVG icons.
+- `sw.js`: Network-first same-origin Service Worker (`CACHE_NAME = 'wfh-pwa-v3'`). **Bump `CACHE_NAME` whenever frontend files change** so iPhone home-screen PWAs pick up updates promptly.
+- `js/presets.js`: 4 default categories (`Work` yellow, `Life` blue, `Joy` red + purple `DJing`, `Travel` green + ✈️ `Travel`), 18 preset activities with Chinese aliases, dynamic custom-activity registry, and local-timezone date helpers (`ymd`, `formatLocalIso`, `dur`, `sdur`, `ago`, `fmtTokens`).
+- `js/parser.js`: Bilingual shorthand parser (`科研 90`, `睡觉 7h`, `DJ 45m`, `昨天 散步 30分钟`, `旅行 2h`).
+- `js/mock.js`: 30-day realistic demo data generator anchored to today.
+- `js/api.js`: `localStorage` config persistence, `fetchSnapshot`, Apps Script `POST` wrappers, and `parseClaudeExportJson`.
+- `js/stats.js`: Category-sorted `computeTimeSplit`, `computeTimeTotal`, `computeGoalProgress` (streaks), `computePeriodAnalytics` (`this_week` / `last_week` / `last_30d`), `computeTimeTrend` (`category` / `activity`), `computeActivityHeatmap` (30 days), `computeUsageSummary`, and `groupSessions`.
+- `js/charts.js`: Pure SVG renderers (`renderDonut`, `renderCategoryBar`, `renderTimeTrend`, `renderHeatmap`, `renderUsageChart`) with touch-friendly tooltips and `-webkit-user-select: none`.
+- `js/state.js`: Optimistic UI store with rollback on API errors.
+- `js/app.js`: View renderers, modals, pull-to-refresh, theme switcher, and event wiring.
+
+## Path & Deployment Rules
+
+- **All asset paths MUST remain relative (`./...`)** so the app works both at root (`/`) and under the GitHub Pages subpath (`/workflow-hub-pwa/`).
+- Pushing to `main` automatically deploys to GitHub Pages (usually live within ~30 seconds).
+- Use `font-size: 16px` on form inputs/selects so iOS Safari does not auto-zoom on focus.
+- Keep UI copy in **Chinese**, while keeping preset activity names in **English** (`Research`, `Study`, `Sleep`, `DJing`, `Travel`, etc.) and iOS/Mac/GitHub/Google menu terms in English.
+
+## Live Backend API Contract (Google Apps Script, Version 2)
+
+- **CORS rule**: All `POST` requests MUST use `Content-Type: text/plain;charset=utf-8` with a JSON-stringified body (never `application/json`, which triggers an unsupported `OPTIONS` preflight on Apps Script) and `redirect: 'follow'`.
+- **GET `?action=snapshot&token=...`**:
+  - Returns `{ ok: true, time_days, time_goals, time_activities, ai_sessions, ai_usage, calendar_events, routines, todos, serverTime }`.
+- **POST actions** (all include `token` in JSON body):
+  - `log_time`: `{ activity, minutes, date, timestamp, source, note }`
+  - `update_time`: `{ origTimestamp, origActivity, origMinutes, activity, minutes, date, time, timestamp, note }`
+  - `delete_time`: `{ timestamp, activity, minutes }`
+  - `import_time_batch`: `{ entries: [{ date, timestamp, activity, minutes, source, note }] }` (deduplicated server-side)
+  - `upsert_goal` / `delete_goal`
+  - `upsert_activity` / `delete_activity`
+  - `upsert_routine` / `toggle_routine` / `delete_routine`
+  - `upsert_todo` (`addCalendarReminder: true` creates a Google Calendar event with popup reminders) / `toggle_todo` / `delete_todo`
+  - `sync_agents`: `{ rows, usage, snapshotAt }`
+
+> Note: Changing frontend UI/JS/CSS only requires pushing to `main`. Only adding **new** backend actions or Sheet tabs requires updating `backend/Code.gs` on `script.google.com`.
