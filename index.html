@@ -188,6 +188,42 @@
       <button type="button" class="icon-btn sm" id="event-close" aria-label="关闭">✕</button>
     </div>
     <div class="event-detail" id="event-detail"></div>
+    <p class="hint-note" id="event-readonly-hint" hidden></p>
+    <div class="modal-actions mt-md" id="event-actions" hidden>
+      <button type="button" class="btn danger-outline" id="event-delete-btn">删除</button>
+      <button type="button" class="btn primary" id="event-edit-btn">编辑</button>
+    </div>
+  </div>
+
+  <!-- New / Edit Calendar Event Bottom Sheet -->
+  <div class="sheet-backdrop" id="evform-backdrop" hidden></div>
+  <div class="bottom-sheet" id="evform-sheet" role="dialog" aria-modal="true" aria-labelledby="evform-title" hidden>
+    <div class="sheet-handle"></div>
+    <div class="sheet-head">
+      <h2 class="sheet-title" id="evform-title">新建日程</h2>
+      <button type="button" class="icon-btn sm" id="evform-close" aria-label="关闭">✕</button>
+    </div>
+    <form class="modal-body" id="evform" autocomplete="off">
+      <input type="text" id="evform-name" class="field-input" maxlength="120" placeholder="标题，如：组会、和朋友吃饭" aria-label="标题">
+      <div class="evform-date-row">
+        <input type="date" id="evform-date" class="field-input" aria-label="日期">
+        <label class="cal-push-check evform-allday"><input type="checkbox" id="evform-allday"><span>全天</span></label>
+      </div>
+      <div class="sheet-datetime-row" id="evform-time-row">
+        <div>
+          <label class="field-label" for="evform-start">开始</label>
+          <input type="time" id="evform-start" class="field-input">
+        </div>
+        <div>
+          <label class="field-label" for="evform-end">结束</label>
+          <input type="time" id="evform-end" class="field-input">
+        </div>
+      </div>
+      <input type="text" id="evform-location" class="field-input" maxlength="120" placeholder="地点（可选）" aria-label="地点">
+      <textarea id="evform-desc" class="field-input evform-desc" rows="2" maxlength="1000" placeholder="备注（可选）" aria-label="备注"></textarea>
+      <p class="hint-note" id="evform-hint" hidden></p>
+      <button type="submit" class="btn primary full" id="evform-save">保存到 Google 日历</button>
+    </form>
   </div>
 
   <!-- Add / Manage Custom Activity Modal -->

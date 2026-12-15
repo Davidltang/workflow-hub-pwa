@@ -67,6 +67,10 @@ function calKeyOf(raw) {
   return { key: 'other', name };
 }
 
+export function isGoogleRaw(raw) {
+  return Boolean(raw) && typeof raw === 'object' && calKeyOf(raw).key === 'google';
+}
+
 export function normalizeCalendarEvents(list) {
   const events = [];
   let invalid = 0;
@@ -112,6 +116,7 @@ export function normalizeCalendarEvents(list) {
       color: meta.color,
       location: String(raw.location || '').trim(),
       description: String(raw.description || '').trim(),
+      recurring: isTruthyFlag(raw.recurring),
     });
   });
 
@@ -246,7 +251,7 @@ export function defaultScrollTop(days, events, now = new Date()) {
 }
 
 // Renders a 0:00–24:00 time grid for the given days. Returns the scroll container.
-export function renderTimeGrid(container, { days, events, view = '3day', now = new Date(), onEventTap }) {
+export function renderTimeGrid(container, { days, events, view = '3day', now = new Date(), onEventTap, onSlotTap }) {
   container.replaceChildren();
   container.classList.toggle('week', view === 'week');
   container.style.setProperty('--days', String(days.length));
@@ -344,6 +349,15 @@ export function renderTimeGrid(container, { days, events, view = '3day', now = n
       if (showLoc) block.appendChild(node('span', 'cal-ev-loc', ev.location));
       block.addEventListener('click', tap(ev));
       col.appendChild(block);
+    }
+    if (onSlotTap) {
+      // Tap an empty slot to create an event there (rounded down to the half hour).
+      col.addEventListener('click', (e) => {
+        if (e.target.closest('.cal-ev')) return;
+        const rect = col.getBoundingClientRect();
+        const mins = Math.floor(((e.clientY - rect.top) / HOUR_PX) * 2) * 30;
+        onSlotTap(d, Math.min(1410, Math.max(0, mins)));
+      });
     }
     if (isToday) {
       const nowLine = node('div', 'cal-now');

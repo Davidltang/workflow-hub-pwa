@@ -135,6 +135,48 @@ export async function fetchSnapshot(cfg) {
   };
 }
 
+// Google Calendar via the optional Calendar.gs hook (GET ?action=calendar).
+// An older backend without the hook answers something else: report unsupported.
+export async function fetchCalendar(cfg, from, to) {
+  let url;
+  try {
+    url = new URL(cfg.hubUrl);
+  } catch {
+    throw new Error('Web App URL 格式无效');
+  }
+  url.searchParams.set('action', 'calendar');
+  url.searchParams.set('token', cfg.token);
+  url.searchParams.set('from', from);
+  url.searchParams.set('to', to);
+  const res = await fetch(url.toString(), { method: 'GET', mode: 'cors', redirect: 'follow' });
+  let data;
+  try {
+    data = await parseJsonResponse(res);
+  } catch {
+    return { supported: false };
+  }
+  if (!data || data.source !== 'calendar_gs') return { supported: false };
+  if (!data.ok) return { supported: true, ok: false, error: String(data.error || '读取 Google 日历失败') };
+  return {
+    supported: true,
+    ok: true,
+    events: Array.isArray(data.events) ? data.events : [],
+    calendar: String(data.calendar || ''),
+  };
+}
+
+export function createCalendarEvent(cfg, ev) {
+  return postHub(cfg, { ...ev, action: 'create_event' });
+}
+
+export function updateCalendarEvent(cfg, ev) {
+  return postHub(cfg, { ...ev, action: 'update_event' });
+}
+
+export function deleteCalendarEvent(cfg, id) {
+  return postHub(cfg, { action: 'delete_event', id });
+}
+
 export async function postHub(cfg, payload) {
   const res = await fetch(cfg.hubUrl, {
     method: 'POST',

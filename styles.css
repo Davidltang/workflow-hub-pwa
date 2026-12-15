@@ -1341,6 +1341,26 @@ html, body {
   accent-color: var(--accent);
 }
 
+/* New / Edit Calendar Event sheet */
+.evform-date-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+}
+
+.evform-allday {
+  padding: 0 4px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.evform-desc {
+  resize: vertical;
+  min-height: 64px;
+  line-height: 1.45;
+}
+
 /* Deep Stats View */
 .range-bar {
   display: grid;

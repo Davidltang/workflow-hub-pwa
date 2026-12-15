@@ -14,16 +14,16 @@ Zero-build architecture using native ES Modules, CSS custom properties, and pure
 
 ## File Map
 
-- `index.html`: App shell, iOS `apple-mobile-web-app-capable` tags, 5-Tab bottom bar (`记录`, `日程`, `待办`, `工作台`, `统计`), bottom sheets (`#duration-sheet`, `#edit-entry-sheet`, `#event-sheet`), and modals (`#activity-modal`, `#settings-modal`).
+- `index.html`: App shell, iOS `apple-mobile-web-app-capable` tags, 5-Tab bottom bar (`记录`, `日程`, `待办`, `工作台`, `统计`), bottom sheets (`#duration-sheet`, `#edit-entry-sheet`, `#event-sheet` detail with edit/delete, `#evform-sheet` new/edit calendar event), and modals (`#activity-modal`, `#settings-modal`).
 - `styles.css`: Mobile-first styling with Starry Night (`#13152c`) and Warm Paper (`#f6f1e7`) themes, `env(safe-area-inset-*)` padding, horizontal swipe category rails, embedded scrollable recent entries, 0–24h time-grid calendar (`.cal-*`), and 30-day heatmap grid.
 - `manifest.json` & `icons/`: Standalone PWA manifest and crisp PNG/SVG icons.
 - `sw.js`: Network-first same-origin Service Worker (`CACHE_NAME = 'wfh-pwa-vN'`; read the current value from `sw.js`). **Bump `CACHE_NAME` whenever frontend files change** so iPhone home-screen PWAs pick up updates promptly.
 - `js/presets.js`: 4 default categories (`Work` yellow, `Life` blue, `Joy` red + purple `DJing`, `Travel` green + ✈️ `Travel`), 18 preset activities with Chinese aliases, dynamic custom-activity registry, and local-timezone date helpers (`ymd`, `formatLocalIso`, `dur`, `sdur`, `ago`, `fmtTokens`).
 - `js/parser.js`: Bilingual shorthand parser (`科研 90`, `睡觉 7h`, `DJ 45m`, `昨天 散步 30分钟`, `旅行 2h`).
 - `js/mock.js`: 30-day realistic demo data generator anchored to today.
-- `js/api.js`: `localStorage` config persistence, `fetchSnapshot`, Apps Script `POST` wrappers, and `parseClaudeExportJson`.
+- `js/api.js`: `localStorage` config persistence, `fetchSnapshot`, `fetchCalendar` (`?action=calendar`), Apps Script `POST` wrappers (incl. `create_event` / `update_event` / `delete_event`), and `parseClaudeExportJson`.
 - `js/stats.js`: Category-sorted `computeTimeSplit`, `computeTimeTotal`, `computeGoalProgress` (streaks), `computePeriodAnalytics` (`this_week` / `last_week` / `last_30d`), `computeTimeTrend` (`category` / `activity`), `computeActivityHeatmap` (30 days), `computeUsageSummary`, and `groupSessions`.
-- `js/calendar.js`: Calendar event normalization (accepts ISO/UTC/offset/zone-less/Google-API `{dateTime,date}` shapes, converted to the phone's local time), 3-day/week day ranges, overlap layout, and the time-grid renderer `renderTimeGrid`.
+- `js/calendar.js`: Calendar event normalization (accepts ISO/UTC/offset/zone-less/Google-API `{dateTime,date}` shapes, converted to the phone's local time), 3-day/week day ranges, overlap layout, and the time-grid renderer `renderTimeGrid` (`onEventTap`, `onSlotTap` → new event at the tapped half hour).
 - `js/charts.js`: Pure SVG renderers (`renderDonut`, `renderCategoryBar`, `renderTimeTrend`, `renderHeatmap`, `renderUsageChart`) with touch-friendly tooltips and `-webkit-user-select: none`.
 - `js/state.js`: Optimistic UI store with rollback on API errors.
 - `js/app.js`: View renderers (`日程` = time-grid calendar + agenda list; `待办` = to-do list + daily Routine), per-tab error boundary, modals, pull-to-refresh, theme switcher, and event wiring.
@@ -61,5 +61,9 @@ Zero-build architecture using native ES Modules, CSS custom properties, and pure
   - `upsert_routine` / `toggle_routine` / `delete_routine`
   - `upsert_todo` (`addCalendarReminder: true` creates a Google Calendar event with popup reminders) / `toggle_todo` / `delete_todo`
   - `sync_agents`: `{ rows, usage, snapshotAt }`
+- **Google Calendar (`Calendar.gs`, a separate file in the Apps Script project, hooked by one line at the top of `doGet` / `doPost`; not in this repo)**:
+  - GET `?action=calendar&token=...&from=YYYY-MM-DD&to=YYYY-MM-DD` → `{ ok, source: 'calendar_gs', calendar, timeZone, events: [{ id, title, start, end, allDay, cal: 'Google', location, description, recurring }] }`. Timed `start`/`end` are UTC ISO; all-day ones are `YYYY-MM-DD` with an exclusive end.
+  - POST `create_event` / `update_event`: `{ id?, title, allDay, date, start, end, location, description }` → `{ ok, event }`. POST `delete_event`: `{ id }`. Recurring events are read-only.
+  - If the response lacks `source: 'calendar_gs'`, the PWA treats Calendar.gs as not installed and falls back to the snapshot's `calendar_events` (adding events is disabled).
 
 > Note: Changing frontend UI/JS/CSS only requires pushing to `main`. Only adding **new** backend actions or Sheet tabs requires updating `backend/Code.gs` on `script.google.com`.

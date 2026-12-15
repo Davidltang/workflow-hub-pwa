@@ -6,6 +6,7 @@ import {
   defaultScrollTop,
   eventsInRange,
   formatEventWhen,
+  isGoogleRaw,
   normalizeCalendarEvents,
   rangeLabel,
   renderTimeGrid,
@@ -96,6 +97,27 @@ const eventSheet = document.getElementById('event-sheet');
 const eventTitle = document.getElementById('event-title');
 const eventDetail = document.getElementById('event-detail');
 const eventClose = document.getElementById('event-close');
+const eventActions = document.getElementById('event-actions');
+const eventEditBtn = document.getElementById('event-edit-btn');
+const eventDeleteBtn = document.getElementById('event-delete-btn');
+const eventReadonlyHint = document.getElementById('event-readonly-hint');
+
+// New / Edit Calendar Event Sheet refs
+const evformBackdrop = document.getElementById('evform-backdrop');
+const evformSheet = document.getElementById('evform-sheet');
+const evformTitle = document.getElementById('evform-title');
+const evformClose = document.getElementById('evform-close');
+const evform = document.getElementById('evform');
+const evformName = document.getElementById('evform-name');
+const evformDate = document.getElementById('evform-date');
+const evformAllDay = document.getElementById('evform-allday');
+const evformTimeRow = document.getElementById('evform-time-row');
+const evformStart = document.getElementById('evform-start');
+const evformEnd = document.getElementById('evform-end');
+const evformLocation = document.getElementById('evform-location');
+const evformDesc = document.getElementById('evform-desc');
+const evformHint = document.getElementById('evform-hint');
+const evformSave = document.getElementById('evform-save');
 
 // Edit Entry Bottom Sheet refs
 const editBackdrop = document.getElementById('edit-backdrop');
@@ -845,28 +867,144 @@ function snapshotNotice(keys) {
 
 let calScrollTop = null;
 
+// Raw events to draw: Google Calendar via Calendar.gs when it is installed (plus any
+// non-Google entries from the snapshot, e.g. Outlook), otherwise the snapshot's list.
+function rawCalendarEvents() {
+  if (state.isDemo || state.calApi.status !== 'ok') return state.calendarEvents;
+  return state.calApi.events.concat(state.calendarEvents.filter((raw) => !isGoogleRaw(raw)));
+}
+
+function canEditEvent(ev) {
+  return ev.calKey === 'google' && !ev.recurring && (state.isDemo || state.calApi.status === 'ok');
+}
+
+let detailEvent = null;
+
 function openEventSheet(ev) {
+  detailEvent = ev;
   eventTitle.textContent = ev.title;
   const rows = [el('p', 'event-when', formatEventWhen(ev))];
   const metaRow = el('div', 'event-meta-row');
   metaRow.appendChild(el('span', `cal-pill ${ev.calKey}`, ev.calLabel));
+  if (ev.recurring) metaRow.appendChild(el('span', '', '🔁 重复日程'));
   if (ev.location) metaRow.appendChild(el('span', 'event-loc', `📍 ${ev.location}`));
   rows.push(metaRow);
   if (ev.description) rows.push(el('p', 'event-desc', ev.description));
   eventDetail.replaceChildren(...rows);
+
+  const editable = canEditEvent(ev);
+  eventActions.hidden = !editable;
+  eventDeleteBtn.disabled = false;
+  eventDeleteBtn.dataset.armed = '';
+  eventDeleteBtn.classList.remove('armed');
+  eventDeleteBtn.textContent = '删除';
+  eventReadonlyHint.hidden = editable || !(ev.recurring || ev.calKey !== 'google');
+  eventReadonlyHint.textContent = ev.recurring
+    ? '重复日程请在 Google 日历里修改。'
+    : '这个日历的日程只能查看，不能在这里修改。';
   eventBackdrop.hidden = false;
   eventSheet.hidden = false;
 }
 
 function closeEventSheet() {
+  detailEvent = null;
   eventBackdrop.hidden = true;
   eventSheet.hidden = true;
+}
+
+let editingEventId = '';
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+function minutesToClock(mins) {
+  const m = Math.max(0, Math.min(1439, Math.round(mins)));
+  return `${pad2(Math.floor(m / 60))}:${pad2(m % 60)}`;
+}
+
+function clockToMinutes(str) {
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(str || ''));
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
+function syncEvformAllDay() {
+  evformTimeRow.hidden = evformAllDay.checked;
+}
+
+// Opens the new/edit sheet. Pass { ev } to edit, or { date, startMin } to prefill a new one.
+function openEventForm({ ev = null, date = '', startMin = null } = {}) {
+  closeEventSheet();
+  editingEventId = ev ? ev.id : '';
+  evformTitle.textContent = ev ? '编辑日程' : '新建日程';
+  if (ev) {
+    evformName.value = ev.title === '(无标题)' ? '' : ev.title;
+    evformDate.value = ymd(ev.start);
+    evformAllDay.checked = ev.allDay;
+    evformStart.value = ev.allDay ? '09:00' : clock(ev.start);
+    evformEnd.value = ev.allDay ? '10:00' : clock(ev.end);
+    evformLocation.value = ev.location;
+    evformDesc.value = ev.description;
+  } else {
+    const now = new Date();
+    const start = startMin !== null ? startMin : Math.min(23 * 60, (now.getHours() + 1) * 60);
+    evformName.value = '';
+    evformDate.value = date || ymd(now);
+    evformAllDay.checked = false;
+    evformStart.value = minutesToClock(start);
+    evformEnd.value = minutesToClock(Math.min(start + 60, 1439));
+    evformLocation.value = '';
+    evformDesc.value = '';
+  }
+  syncEvformAllDay();
+
+  const writable = state.isDemo || state.calApi.status === 'ok';
+  evformSave.disabled = !writable;
+  evformSave.textContent = state.isDemo ? '保存（演示模式）' : '保存到 Google 日历';
+  evformHint.hidden = writable && !state.isDemo;
+  evformHint.textContent = state.isDemo
+    ? '演示模式：日程只保存在本机，不会写入 Google 日历。'
+    : state.calApi.status === 'loading'
+      ? '正在连接 Google 日历，请稍候再保存…'
+      : state.calApi.status === 'error'
+        ? `暂时不能保存：读取 Google 日历失败（${state.calApi.error}）`
+        : '还不能保存：需要先在 Apps Script 里安装日历接口（Calendar.gs）。';
+
+  evformBackdrop.hidden = false;
+  evformSheet.hidden = false;
+}
+
+function closeEventForm() {
+  editingEventId = '';
+  evformBackdrop.hidden = true;
+  evformSheet.hidden = true;
+}
+
+function calendarStatusNotice(snapshotCount) {
+  if (state.isDemo) return null;
+  const c = state.calApi;
+  if (c.status === 'error') {
+    return el('div', 'notice bad', `读取 Google 日历失败：${c.error}`);
+  }
+  if (c.status === 'missing') {
+    const box = el('div', 'notice');
+    box.append(
+      el('b', '', 'Google 日历接口（Calendar.gs）还没安装'),
+      el(
+        'span',
+        '',
+        `现在显示的是后端快照里的 calendar_events（${snapshotCount} 条）。安装 Calendar.gs 后，这里会直接读取 Google 主日历的全部日程，也能用「+ 日程」新建。`,
+      ),
+    );
+    return box;
+  }
+  return null;
 }
 
 function renderScheduleView() {
   const now = new Date();
   const todayStr = ymd(now);
-  const { events, invalid, total } = normalizeCalendarEvents(state.calendarEvents);
+  const { events, invalid, total } = normalizeCalendarEvents(rawCalendarEvents());
   const days = calendarDays(state.calView, state.calAnchor);
   const frag = document.createDocumentFragment();
 
@@ -874,7 +1012,14 @@ function renderScheduleView() {
   const calCard = el('section', 'card cal-card');
   const calHead = el('div', 'card-head');
   const calTitle = el('div');
-  calTitle.append(el('h2', 'card-title', '日程'), el('p', 'card-sub', 'Google 主日历 + Outlook'));
+  const calSub = state.isDemo
+    ? 'Google 主日历 + Outlook'
+    : state.calApi.loading
+      ? '正在读取 Google 日历…'
+      : state.calApi.status === 'ok'
+        ? `Google 日历已连接 · ${total} 条`
+        : 'Google 主日历 + Outlook';
+  calTitle.append(el('h2', 'card-title', '日程'), el('p', 'card-sub', calSub));
   const viewSeg = el('div', 'seg-ctrl');
   for (const v of [{ id: '3day', label: '3 天' }, { id: 'week', label: '周' }]) {
     const b = el('button', `seg-btn${state.calView === v.id ? ' active' : ''}`, v.label);
@@ -882,11 +1027,21 @@ function renderScheduleView() {
     b.addEventListener('click', () => store.setCalView(v.id));
     viewSeg.appendChild(b);
   }
-  calHead.append(calTitle, viewSeg);
+  const addEvBtn = el('button', 'btn sm', '+ 日程');
+  addEvBtn.type = 'button';
+  addEvBtn.addEventListener('click', () => {
+    const todayInRange = days.some((d) => ymd(d) === todayStr);
+    openEventForm({ date: todayInRange ? todayStr : ymd(days[0]) });
+  });
+  const calHeadRight = el('div', 'head-right-actions');
+  calHeadRight.append(addEvBtn, viewSeg);
+  calHead.append(calTitle, calHeadRight);
   calCard.appendChild(calHead);
 
   const notice = snapshotNotice(['calendar_events']);
   if (notice) calCard.appendChild(notice);
+  const calNotice = calendarStatusNotice(state.calendarEvents.length);
+  if (calNotice) calCard.appendChild(calNotice);
   if (!state.isDemo && state.calendarError) {
     calCard.appendChild(el('div', 'notice bad', `日历读取出错：${state.calendarError}`));
   }
@@ -962,6 +1117,7 @@ function renderScheduleView() {
     view: state.calView,
     now,
     onEventTap: openEventSheet,
+    onSlotTap: (day, startMin) => openEventForm({ date: ymd(day), startMin }),
   });
   if (calScrollTop === null) calScrollTop = defaultScrollTop(days, events, now);
   scroller.scrollTop = calScrollTop;
@@ -1658,6 +1814,72 @@ settingsBackdrop.addEventListener('click', closeSettings);
 
 eventClose.addEventListener('click', closeEventSheet);
 eventBackdrop.addEventListener('click', closeEventSheet);
+eventEditBtn.addEventListener('click', () => {
+  if (detailEvent) openEventForm({ ev: detailEvent });
+});
+eventDeleteBtn.addEventListener('click', () => {
+  const ev = detailEvent;
+  if (!ev) return;
+  armDeleteButton(eventDeleteBtn, async () => {
+    closeEventSheet();
+    await store.removeCalendarEvent(ev.id, { onToast: showToast });
+  });
+});
+
+evformClose.addEventListener('click', closeEventForm);
+evformBackdrop.addEventListener('click', closeEventForm);
+evformAllDay.addEventListener('change', syncEvformAllDay);
+evformStart.addEventListener('change', () => {
+  const s = clockToMinutes(evformStart.value);
+  const e = clockToMinutes(evformEnd.value);
+  if (s !== null && (e === null || e <= s)) evformEnd.value = minutesToClock(Math.min(s + 60, 1439));
+});
+
+evform.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const title = evformName.value.trim();
+  if (!title) {
+    showToast('请填写日程标题', 'bad');
+    evformName.focus();
+    return;
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(evformDate.value)) {
+    showToast('请选择日期', 'bad');
+    return;
+  }
+  const allDay = evformAllDay.checked;
+  if (!allDay && (clockToMinutes(evformStart.value) === null || clockToMinutes(evformEnd.value) === null)) {
+    showToast('请填写开始和结束时间', 'bad');
+    return;
+  }
+  if (!allDay && evformStart.value === evformEnd.value) {
+    showToast('结束时间要晚于开始时间', 'bad');
+    return;
+  }
+  const input = {
+    id: editingEventId,
+    title,
+    date: evformDate.value,
+    allDay,
+    startTime: evformStart.value,
+    endTime: evformEnd.value,
+    location: evformLocation.value,
+    description: evformDesc.value,
+  };
+  evformSave.disabled = true;
+  const ok = await store.saveCalendarEvent(input, { onToast: showToast });
+  evformSave.disabled = false;
+  if (ok) {
+    closeEventForm();
+    // Jump the calendar to the saved event's day if it is not on screen
+    const shown = calendarDays(state.calView, state.calAnchor).map((d) => ymd(d));
+    if (!shown.includes(input.date)) {
+      calScrollTop = null;
+      state.calAnchor = input.date;
+      store.setCalView(state.calView);
+    }
+  }
+});
 
 sheetClose.addEventListener('click', () => store.closeSheet());
 sheetBackdrop.addEventListener('click', () => store.closeSheet());

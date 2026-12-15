@@ -1,10 +1,13 @@
 import {
   clearConfig,
+  createCalendarEvent,
   deleteActivity,
+  deleteCalendarEvent,
   deleteGoal,
   deleteRoutine,
   deleteTime,
   deleteTodo,
+  fetchCalendar,
   fetchSnapshot,
   importTimeBatch,
   isConfigured,
@@ -14,12 +17,14 @@ import {
   saveConfig,
   toggleRoutine,
   toggleTodo,
+  updateCalendarEvent,
   updateTime,
   upsertActivity,
   upsertGoal,
   upsertRoutine,
   upsertTodo,
 } from './api.js';
+import { calendarDays } from './calendar.js';
 import { createMockSnapshot } from './mock.js';
 import { addDays, combineDateAndTimeIso, formatLocalIso, hm, setCustomActivities, ymd } from './presets.js';
 
@@ -41,6 +46,27 @@ function saveCalView(view) {
   } catch {
     // ignore
   }
+}
+
+const emptyCalApi = () => ({ status: 'idle', loading: false, error: '', from: '', to: '', events: [], calendar: '' });
+
+function buildRawEvent(input) {
+  const base = {
+    title: String(input.title || '').trim(),
+    cal: 'Google',
+    location: String(input.location || '').trim(),
+    description: String(input.description || '').trim(),
+  };
+  if (input.allDay) {
+    return { ...base, allDay: true, start: input.date, end: shiftYmd(input.date, 1) };
+  }
+  const endDate = input.endTime <= input.startTime ? shiftYmd(input.date, 1) : input.date;
+  return {
+    ...base,
+    allDay: false,
+    start: combineDateAndTimeIso(input.date, input.startTime),
+    end: combineDateAndTimeIso(endDate, input.endTime),
+  };
 }
 
 function shiftYmd(dateStr, days) {
@@ -163,6 +189,7 @@ export function createStore() {
     serverTime: initial.serverTime,
     snapshotMissing: [],
     calendarError: '',
+    calApi: emptyCalApi(), // Google Calendar via Calendar.gs (?action=calendar)
     syncing: false,
     syncError: '',
     activeSheetActivity: '',
@@ -196,8 +223,46 @@ export function createStore() {
     state.calendarError = snap.calendarError || '';
   };
 
+  let calReqSeq = 0;
+  const loadCalendar = async ({ force = false } = {}) => {
+    if (state.isDemo || !isConfigured(state.config)) return;
+    const days = calendarDays(state.calView, state.calAnchor);
+    const first = days[0];
+    const last = days[days.length - 1];
+    const c = state.calApi;
+    if (!force) {
+      if (c.status === 'missing' || c.loading) return;
+      if (c.status === 'ok' && c.from <= ymd(first) && c.to >= ymd(last)) return;
+    }
+    const from = ymd(addDays(first, -28));
+    const to = ymd(addDays(last, 63));
+    const reqId = ++calReqSeq;
+    state.calApi = { ...c, loading: true, status: c.status === 'idle' ? 'loading' : c.status };
+    notify();
+    try {
+      const r = await fetchCalendar(state.config, from, to);
+      if (reqId !== calReqSeq) return;
+      if (!r.supported) state.calApi = { ...emptyCalApi(), status: 'missing' };
+      else if (!r.ok) state.calApi = { ...emptyCalApi(), status: 'error', error: r.error };
+      else state.calApi = { ...emptyCalApi(), status: 'ok', from, to, events: r.events, calendar: r.calendar };
+    } catch (err) {
+      if (reqId !== calReqSeq) return;
+      state.calApi = { ...state.calApi, loading: false, status: 'error', error: err.message || '读取 Google 日历失败' };
+    }
+    notify();
+  };
+
+  // Events that "+ 日程" edits: the local demo list, or the Google Calendar list.
+  const getEventList = () => (state.isDemo ? state.calendarEvents : state.calApi.events);
+  const setEventList = (list) => {
+    if (state.isDemo) state.calendarEvents = list;
+    else state.calApi = { ...state.calApi, events: list };
+  };
+  const canWriteCalendar = () => state.isDemo || state.calApi.status === 'ok';
+
   return {
     state,
+    loadCalendar,
     subscribe(fn) {
       listeners.add(fn);
       return () => listeners.delete(fn);
@@ -223,14 +288,81 @@ export function createStore() {
       state.calView = view === 'week' ? 'week' : '3day';
       saveCalView(state.calView);
       notify();
+      loadCalendar();
     },
     shiftCal(direction) {
       state.calAnchor = shiftYmd(state.calAnchor, direction * (state.calView === 'week' ? 7 : 3));
       notify();
+      loadCalendar();
     },
     calToday() {
       state.calAnchor = ymd(new Date());
       notify();
+      loadCalendar();
+    },
+    async saveCalendarEvent(input, { onToast } = {}) {
+      if (!canWriteCalendar()) {
+        if (onToast) onToast('需要先在 Apps Script 安装日历接口（Calendar.gs）', 'bad');
+        return false;
+      }
+      const isNew = !input.id;
+      const prev = getEventList().slice();
+      const local = { ...buildRawEvent(input), id: input.id || `usr_${Date.now()}` };
+      setEventList(isNew ? prev.concat(local) : prev.map((e) => (String(e.id) === String(input.id) ? local : e)));
+      persistDemoIfNeeded(state);
+      notify();
+
+      if (state.isDemo) {
+        if (onToast) onToast(isNew ? '已添加日程（演示模式：未写入 Google 日历）' : '已更新日程', 'ok');
+        return true;
+      }
+
+      const payload = {
+        id: input.id || '',
+        title: local.title,
+        allDay: local.allDay,
+        date: input.date,
+        start: local.start,
+        end: local.end,
+        location: local.location,
+        description: local.description,
+      };
+      try {
+        const res = await (isNew ? createCalendarEvent : updateCalendarEvent)(state.config, payload);
+        const saved = res.event || local;
+        // The list may have been reloaded while saving: drop the temp/old copy, then add the saved one.
+        setEventList(getEventList().filter((e) => e !== local && String(e.id) !== String(saved.id)).concat(saved));
+        notify();
+        if (onToast) onToast(isNew ? `已添加到 Google 日历：${local.title}` : `已更新：${local.title}`, 'ok');
+        return true;
+      } catch (err) {
+        setEventList(prev);
+        notify();
+        if (onToast) onToast(`保存日程失败：${err.message}`, 'bad');
+        return false;
+      }
+    },
+    async removeCalendarEvent(id, { onToast } = {}) {
+      if (!canWriteCalendar()) return false;
+      const prev = getEventList().slice();
+      setEventList(prev.filter((e) => String(e.id) !== String(id)));
+      persistDemoIfNeeded(state);
+      notify();
+
+      if (state.isDemo) {
+        if (onToast) onToast('已删除日程', 'ok');
+        return true;
+      }
+      try {
+        await deleteCalendarEvent(state.config, id);
+        if (onToast) onToast('已从 Google 日历删除', 'ok');
+        return true;
+      } catch (err) {
+        setEventList(prev);
+        notify();
+        if (onToast) onToast(`删除日程失败：${err.message}`, 'bad');
+        return false;
+      }
     },
     setTodoFilter(filter) {
       state.todoFilter = filter;
@@ -304,7 +436,9 @@ export function createStore() {
         const fresh = createMockSnapshot();
         state.sessions = fresh.ai_sessions;
         state.usage = fresh.ai_usage;
-        state.calendarEvents = fresh.calendar_events;
+        state.calendarEvents = fresh.calendar_events.concat(
+          state.calendarEvents.filter((e) => String(e?.id || '').startsWith('usr_')),
+        );
         state.serverTime = fresh.serverTime;
         persistDemoIfNeeded(state);
         notify();
@@ -319,6 +453,7 @@ export function createStore() {
         applySnapshot(snap);
         state.syncing = false;
         notify();
+        loadCalendar({ force: true });
         if (onToast) onToast(`已同步 · ${snap.entries.length} 条记录`, 'ok');
         return true;
       } catch (err) {
@@ -332,6 +467,7 @@ export function createStore() {
     async applyConfig(nextCfg, { onToast } = {}) {
       const saved = saveConfig(nextCfg);
       state.config = saved;
+      state.calApi = emptyCalApi();
       if (!isConfigured(saved)) {
         state.isDemo = true;
         applySnapshot(loadDemoSnapshot());
@@ -345,6 +481,7 @@ export function createStore() {
       state.config = clearConfig();
       state.isDemo = true;
       state.syncError = '';
+      state.calApi = emptyCalApi();
       applySnapshot(loadDemoSnapshot());
       notify();
     },
