@@ -1,4 +1,4 @@
-const CACHE_NAME = 'wfh-pwa-v9';
+const CACHE_NAME = 'wfh-pwa-v10';
 const ASSETS = [
   './',
   './index.html',
@@ -15,6 +15,7 @@ const ASSETS = [
   './js/stats.js',
   './js/charts.js',
   './js/calendar.js',
+  './js/money.js',
   './js/state.js',
   './js/app.js',
 ];

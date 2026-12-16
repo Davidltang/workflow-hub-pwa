@@ -62,8 +62,8 @@
 
       <section class="tab-view active" id="view-log" aria-label="记录"></section>
       <section class="tab-view" id="view-schedule" aria-label="日程" hidden></section>
-      <section class="tab-view" id="view-todo" aria-label="待办" hidden></section>
       <section class="tab-view" id="view-agents" aria-label="工作台" hidden></section>
+      <section class="tab-view" id="view-money" aria-label="记账" hidden></section>
       <section class="tab-view" id="view-stats" aria-label="统计" hidden></section>
     </main>
 
@@ -86,17 +86,6 @@
         </svg>
         <span>日程</span>
       </button>
-      <button type="button" class="tab-btn" data-tab="todo" aria-selected="false">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <polyline points="3.5 6 5 7.5 7.5 5"/>
-          <line x1="11" y1="6.5" x2="20.5" y2="6.5"/>
-          <polyline points="3.5 12 5 13.5 7.5 11"/>
-          <line x1="11" y1="12.5" x2="20.5" y2="12.5"/>
-          <polyline points="3.5 18 5 19.5 7.5 17"/>
-          <line x1="11" y1="18.5" x2="20.5" y2="18.5"/>
-        </svg>
-        <span>待办</span>
-      </button>
       <button type="button" class="tab-btn" data-tab="agents" aria-selected="false">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <rect x="4" y="5" width="16" height="14" rx="3"/>
@@ -105,6 +94,15 @@
           <path d="M12 2v3"/>
         </svg>
         <span>工作台</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="money" aria-selected="false">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="6" width="18" height="13" rx="2.5"/>
+          <path d="M16 12.5h5"/>
+          <circle cx="16.5" cy="12.5" r="0.8" fill="currentColor"/>
+          <path d="M7 6V4.5A1.5 1.5 0 0 1 8.5 3h7A1.5 1.5 0 0 1 17 4.5V6"/>
+        </svg>
+        <span>记账</span>
       </button>
       <button type="button" class="tab-btn" data-tab="stats" aria-selected="false">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -222,6 +220,84 @@
       <div class="modal-actions">
         <button type="button" class="btn danger-outline" id="goal-edit-delete">删除目标</button>
         <button type="submit" class="btn primary" id="goal-edit-save">保存修改</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- New / Edit Expense or Income Bottom Sheet -->
+  <div class="sheet-backdrop" id="expense-backdrop" hidden></div>
+  <div class="bottom-sheet" id="expense-sheet" role="dialog" aria-modal="true" aria-labelledby="expense-sheet-title" hidden>
+    <div class="sheet-handle"></div>
+    <div class="sheet-head">
+      <h2 class="sheet-title" id="expense-sheet-title">记一笔</h2>
+      <button type="button" class="icon-btn sm" id="expense-sheet-close" aria-label="关闭">✕</button>
+    </div>
+    <form class="modal-body" id="expense-form" autocomplete="off">
+      <div class="seg-ctrl full-seg">
+        <button type="button" class="seg-btn active" id="exp-flow-out">支出 (流出)</button>
+        <button type="button" class="seg-btn" id="exp-flow-in">收入 (流入)</button>
+      </div>
+      <div class="exp-amt-row">
+        <input type="number" id="exp-amount" class="field-input num exp-amt-input" min="0.01" step="any" inputmode="decimal" placeholder="金额" required>
+        <div class="seg-ctrl" aria-label="记账币种">
+          <button type="button" class="seg-btn active" id="exp-cur-jpy">JPY</button>
+          <button type="button" class="seg-btn" id="exp-cur-cny">CNY</button>
+        </div>
+      </div>
+      <p class="hint-note" id="exp-conv-hint"></p>
+      <div id="exp-cat-wrap">
+        <label class="field-label">分类</label>
+        <div class="money-cat-grid" id="exp-cat-grid"></div>
+      </div>
+      <div class="sheet-datetime-row">
+        <div>
+          <label class="field-label" for="exp-date">日期</label>
+          <input type="date" id="exp-date" class="field-input" required>
+        </div>
+        <div>
+          <label class="field-label" for="exp-note">备注</label>
+          <input type="text" id="exp-note" class="field-input" maxlength="100" placeholder="如：拉面、电车、房租">
+        </div>
+      </div>
+      <div class="modal-actions" id="exp-actions">
+        <button type="button" class="btn danger-outline" id="exp-delete-btn" hidden>删除这笔</button>
+        <button type="submit" class="btn primary" id="exp-save-btn">保存记录</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Set / Edit Monthly Budget Bottom Sheet -->
+  <div class="sheet-backdrop" id="budget-backdrop" hidden></div>
+  <div class="bottom-sheet" id="budget-sheet" role="dialog" aria-modal="true" aria-labelledby="budget-sheet-title" hidden>
+    <div class="sheet-handle"></div>
+    <div class="sheet-head">
+      <h2 class="sheet-title" id="budget-sheet-title">设置月度预算</h2>
+      <button type="button" class="icon-btn sm" id="budget-sheet-close" aria-label="关闭">✕</button>
+    </div>
+    <form class="modal-body" id="budget-form" autocomplete="off">
+      <div>
+        <label class="field-label" for="bdg-category">预算项目</label>
+        <select id="bdg-category" class="field-input">
+          <option value="total">本月总预算</option>
+          <option value="餐饮">🍜 餐饮</option>
+          <option value="交通">🚃 交通</option>
+          <option value="购物">🛍️ 购物</option>
+          <option value="娱乐">🎮 娱乐</option>
+          <option value="房租">🏠 房租·水电</option>
+          <option value="其他">📦 其他</option>
+        </select>
+      </div>
+      <div class="exp-amt-row">
+        <input type="number" id="bdg-amount" class="field-input num exp-amt-input" min="1" step="any" inputmode="decimal" placeholder="预算金额" required>
+        <div class="seg-ctrl" aria-label="预算币种">
+          <button type="button" class="seg-btn active" id="bdg-cur-jpy">JPY</button>
+          <button type="button" class="seg-btn" id="bdg-cur-cny">CNY</button>
+        </div>
+      </div>
+      <p class="hint-note" id="bdg-conv-hint"></p>
+      <div class="modal-actions" id="bdg-actions">
+        <button type="button" class="btn danger-outline" id="bdg-delete-btn" hidden>清除预算</button>
+        <button type="submit" class="btn primary" id="bdg-save-btn">保存预算</button>
       </div>
     </form>
   </div>

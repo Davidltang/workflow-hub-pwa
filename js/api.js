@@ -106,6 +106,7 @@ export async function fetchSnapshot(cfg) {
   }
   url.searchParams.set('action', 'snapshot');
   url.searchParams.set('token', cfg.token);
+  url.searchParams.set('skipGoogleCal', '1');
 
   const res = await fetch(url.toString(), {
     method: 'GET',
@@ -128,11 +129,60 @@ export async function fetchSnapshot(cfg) {
     calendarEvents: Array.isArray(data.calendar_events) ? data.calendar_events : [],
     routines: Array.isArray(data.routines) ? data.routines : [],
     todos: Array.isArray(data.todos) ? data.todos : [],
+    expenses: Array.isArray(data.expenses) ? data.expenses : [],
+    budgets: Array.isArray(data.budgets) ? data.budgets : [],
+    fx: data.fx && typeof data.fx === 'object' ? data.fx : null,
     serverTime: String(data.serverTime || ''),
     // Snapshot keys the deployed Apps Script did not return (an older deployment)
-    missing: ['calendar_events', 'todos', 'routines'].filter((k) => !Array.isArray(data[k])),
+    missing: ['calendar_events', 'todos', 'routines', 'expenses', 'budgets'].filter((k) => !Array.isArray(data[k])),
     calendarError: String(data.calendar_error || data.calendarError || ''),
   };
+}
+
+export async function fetchPublicFxRate() {
+  if (typeof fetch !== 'function') {
+    throw new Error('当前环境不支持网络请求');
+  }
+  const endpoints = [
+    { url: 'https://open.er-api.com/v6/latest/CNY', source: 'open.er-api.com' },
+    { url: 'https://api.frankfurter.app/latest?from=CNY&to=JPY', source: 'frankfurter.app' },
+  ];
+  let lastErr = null;
+  for (const ep of endpoints) {
+    try {
+      const res = await fetch(ep.url, { method: 'GET', mode: 'cors' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const jpy = Number(data?.rates?.JPY);
+      if (Number.isFinite(jpy) && jpy > 5 && jpy < 100) {
+        return {
+          cnyToJpy: Math.round(jpy * 10000) / 10000,
+          updatedAt: new Date().toISOString(),
+          source: ep.source,
+        };
+      }
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error('获取公开汇率失败');
+}
+
+export async function fetchFxRate(cfg, { force = true } = {}) {
+  try {
+    const url = new URL(cfg.hubUrl);
+    url.searchParams.set('action', 'fx_rate');
+    url.searchParams.set('token', cfg.token);
+    if (force) url.searchParams.set('force', '1');
+    const res = await fetch(url.toString(), { method: 'GET', mode: 'cors', redirect: 'follow' });
+    const data = await parseJsonResponse(res);
+    if (data && data.ok && data.fx && data.fx.source !== 'fallback' && Number(data.fx.cnyToJpy) > 5) {
+      return data.fx;
+    }
+  } catch {
+    // fall through to public CORS FX rate
+  }
+  return fetchPublicFxRate();
 }
 
 // Google Calendar via the optional Calendar.gs hook (GET ?action=calendar).
@@ -325,6 +375,48 @@ export function deleteTodo(cfg, id) {
   return postHub(cfg, {
     action: 'delete_todo',
     id,
+  });
+}
+
+export function upsertExpense(cfg, expense) {
+  return postHub(cfg, {
+    action: 'upsert_expense',
+    id: expense.id || '',
+    date: expense.date || ymd(new Date()),
+    timestamp: expense.timestamp || '',
+    flow: expense.flow || 'out',
+    amount: expense.amount,
+    currency: expense.currency || 'JPY',
+    rateCnyToJpy: expense.rateCnyToJpy,
+    forceRate: Boolean(expense.forceRate),
+    category: expense.category || '其他',
+    note: expense.note || '',
+    source: expense.source || 'PWA',
+  });
+}
+
+export function deleteExpense(cfg, id) {
+  return postHub(cfg, {
+    action: 'delete_expense',
+    id,
+  });
+}
+
+export function upsertBudget(cfg, budget) {
+  return postHub(cfg, {
+    action: 'upsert_budget',
+    id: budget.id || '',
+    category: budget.category,
+    amount: budget.amount,
+    currency: budget.currency || 'JPY',
+  });
+}
+
+export function deleteBudget(cfg, budget) {
+  return postHub(cfg, {
+    action: 'delete_budget',
+    id: budget.id || '',
+    category: budget.category || '',
   });
 }
 

@@ -19,6 +19,19 @@ import {
   renderTimeTrend,
   renderUsageChart,
 } from './charts.js';
+import {
+  EXPENSE_CATEGORIES,
+  computeMoneySummary,
+  convertCurrency,
+  entryAmountIn,
+  fmtAmt,
+  fmtAmtCode,
+  moneyCategoryMeta,
+  normalizeRate,
+  parseExpenseQuickText,
+  renderMoneyDailyBar,
+  renderMoneyDonut,
+} from './money.js';
 import { parseQuickText } from './parser.js';
 import {
   COLOR_SWATCHES,
@@ -74,8 +87,8 @@ const ptrText = document.getElementById('ptr-text');
 
 const viewLog = document.getElementById('view-log');
 const viewSchedule = document.getElementById('view-schedule');
-const viewTodo = document.getElementById('view-todo');
 const viewAgents = document.getElementById('view-agents');
+const viewMoney = document.getElementById('view-money');
 const viewStats = document.getElementById('view-stats');
 const tabButtons = [...document.querySelectorAll('.tab-btn')];
 
@@ -148,6 +161,39 @@ const goalEditSince = document.getElementById('goal-edit-since');
 const goalEditDelete = document.getElementById('goal-edit-delete');
 const goalEditSave = document.getElementById('goal-edit-save');
 
+// Expense Sheet refs
+const expenseBackdrop = document.getElementById('expense-backdrop');
+const expenseSheet = document.getElementById('expense-sheet');
+const expenseSheetTitle = document.getElementById('expense-sheet-title');
+const expenseSheetClose = document.getElementById('expense-sheet-close');
+const expenseForm = document.getElementById('expense-form');
+const expFlowOut = document.getElementById('exp-flow-out');
+const expFlowIn = document.getElementById('exp-flow-in');
+const expAmount = document.getElementById('exp-amount');
+const expCurJpy = document.getElementById('exp-cur-jpy');
+const expCurCny = document.getElementById('exp-cur-cny');
+const expConvHint = document.getElementById('exp-conv-hint');
+const expCatWrap = document.getElementById('exp-cat-wrap');
+const expCatGrid = document.getElementById('exp-cat-grid');
+const expDate = document.getElementById('exp-date');
+const expNote = document.getElementById('exp-note');
+const expDeleteBtn = document.getElementById('exp-delete-btn');
+const expSaveBtn = document.getElementById('exp-save-btn');
+
+// Budget Sheet refs
+const budgetBackdrop = document.getElementById('budget-backdrop');
+const budgetSheet = document.getElementById('budget-sheet');
+const budgetSheetTitle = document.getElementById('budget-sheet-title');
+const budgetSheetClose = document.getElementById('budget-sheet-close');
+const budgetForm = document.getElementById('budget-form');
+const bdgCategory = document.getElementById('bdg-category');
+const bdgAmount = document.getElementById('bdg-amount');
+const bdgCurJpy = document.getElementById('bdg-cur-jpy');
+const bdgCurCny = document.getElementById('bdg-cur-cny');
+const bdgConvHint = document.getElementById('bdg-conv-hint');
+const bdgDeleteBtn = document.getElementById('bdg-delete-btn');
+const bdgSaveBtn = document.getElementById('bdg-save-btn');
+
 // Add / Manage Custom Activity Modal refs
 const actBackdrop = document.getElementById('act-backdrop');
 const activityModal = document.getElementById('activity-modal');
@@ -197,6 +243,8 @@ let goalFormOpen = false;
 let routineFormOpen = false;
 let todoOptsOpen = false;
 let breakdownOpen = false;
+let moneyQuickDraft = '';
+let moneyQuickFocused = false;
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -405,6 +453,136 @@ function closeGoalSheet() {
   editingGoal = null;
   goalBackdrop.hidden = true;
   goalSheet.hidden = true;
+}
+
+let editingExpense = null;
+let expSheetFlow = 'out';
+let expSheetCur = 'JPY';
+let expSheetCat = '餐饮';
+
+function syncExpenseSheetUI() {
+  expFlowOut.classList.toggle('active', expSheetFlow === 'out');
+  expFlowIn.classList.toggle('active', expSheetFlow === 'in');
+  expCurJpy.classList.toggle('active', expSheetCur === 'JPY');
+  expCurCny.classList.toggle('active', expSheetCur === 'CNY');
+  expCatWrap.hidden = expSheetFlow === 'in';
+  for (const btn of expCatGrid.querySelectorAll('.money-cat-chip')) {
+    btn.classList.toggle('active', btn.dataset.cat === expSheetCat);
+  }
+  const amt = Number(expAmount.value);
+  const rate = editingExpense
+    ? normalizeRate(editingExpense.rateCnyToJpy || state.fx?.cnyToJpy)
+    : normalizeRate(state.fx?.cnyToJpy);
+  if (Number.isFinite(amt) && amt > 0) {
+    const other = expSheetCur === 'JPY' ? 'CNY' : 'JPY';
+    const conv = convertCurrency(amt, expSheetCur, other, rate);
+    expConvHint.textContent = `按${editingExpense ? '锁定' : '实时'}汇率 1 CNY = ${rate} JPY · 折合 ${fmtAmtCode(conv, other)}`;
+  } else {
+    expConvHint.textContent = `当前实时汇率：1 CNY = ${rate} JPY（记账后永久锁定该笔汇率）`;
+  }
+}
+
+function renderExpenseCategoryGrid() {
+  expCatGrid.replaceChildren();
+  for (const c of EXPENSE_CATEGORIES) {
+    const btn = el('button', `money-cat-chip${expSheetCat === c.id ? ' active' : ''}`, `${c.emoji} ${c.label}`);
+    btn.type = 'button';
+    btn.dataset.cat = c.id;
+    btn.style.setProperty('--cat-c', c.color);
+    btn.addEventListener('click', () => {
+      expSheetCat = c.id;
+      syncExpenseSheetUI();
+    });
+    expCatGrid.appendChild(btn);
+  }
+}
+
+function openExpenseSheet({ expense = null, flow = 'out', category = '餐饮', currency = state.displayCurrency, note = '' } = {}) {
+  editingExpense = expense;
+  if (expense) {
+    expenseSheetTitle.textContent = '修改账目';
+    expSheetFlow = expense.flow === 'in' ? 'in' : 'out';
+    expSheetCur = expense.currency === 'CNY' ? 'CNY' : 'JPY';
+    expSheetCat = expense.category || '其他';
+    expAmount.value = String(expense.amount);
+    expDate.value = expense.date || ymd(new Date());
+    expNote.value = expense.note || '';
+    expDeleteBtn.hidden = false;
+    expDeleteBtn.disabled = false;
+    expDeleteBtn.dataset.armed = '';
+    expDeleteBtn.classList.remove('armed');
+    expDeleteBtn.textContent = '删除这笔';
+  } else {
+    expenseSheetTitle.textContent = flow === 'in' ? '记一笔收入 (流入)' : `记一笔 · ${category}`;
+    expSheetFlow = flow === 'in' ? 'in' : 'out';
+    expSheetCur = currency === 'CNY' ? 'CNY' : 'JPY';
+    expSheetCat = flow === 'in' ? '收入' : (category || '餐饮');
+    expAmount.value = '';
+    expDate.value = ymd(new Date());
+    expNote.value = note || '';
+    expDeleteBtn.hidden = true;
+  }
+  expSaveBtn.disabled = false;
+  renderExpenseCategoryGrid();
+  syncExpenseSheetUI();
+  expenseBackdrop.hidden = false;
+  expenseSheet.hidden = false;
+  setTimeout(() => expAmount.focus(), 60);
+}
+
+function closeExpenseSheet() {
+  editingExpense = null;
+  expenseBackdrop.hidden = true;
+  expenseSheet.hidden = true;
+}
+
+let bdgSheetCur = 'JPY';
+let editingBudgetRaw = null;
+
+function syncBudgetSheetUI() {
+  bdgCurJpy.classList.toggle('active', bdgSheetCur === 'JPY');
+  bdgCurCny.classList.toggle('active', bdgSheetCur === 'CNY');
+  const rate = normalizeRate(state.fx?.cnyToJpy);
+  const amt = Number(bdgAmount.value);
+  if (Number.isFinite(amt) && amt > 0) {
+    const other = bdgSheetCur === 'JPY' ? 'CNY' : 'JPY';
+    const conv = convertCurrency(amt, bdgSheetCur, other, rate);
+    bdgConvHint.textContent = `按当前汇率 1 CNY = ${rate} JPY · 折合 ${fmtAmtCode(conv, other)}`;
+  } else {
+    bdgConvHint.textContent = `按当前汇率 1 CNY = ${rate} JPY 自动换算`;
+  }
+  const cat = bdgCategory.value;
+  editingBudgetRaw = state.budgets.find((b) => String(b.category).toLowerCase() === cat.toLowerCase()) || null;
+  bdgDeleteBtn.hidden = !editingBudgetRaw;
+  bdgDeleteBtn.disabled = false;
+  bdgDeleteBtn.dataset.armed = '';
+  bdgDeleteBtn.classList.remove('armed');
+  bdgDeleteBtn.textContent = '清除预算';
+}
+
+function openBudgetSheet(category = 'total') {
+  bdgCategory.value = category || 'total';
+  const existing = state.budgets.find((b) => String(b.category).toLowerCase() === bdgCategory.value.toLowerCase());
+  editingBudgetRaw = existing || null;
+  if (existing) {
+    budgetSheetTitle.textContent = `修改预算 · ${bdgCategory.value === 'total' ? '总预算' : bdgCategory.value}`;
+    bdgSheetCur = existing.currency === 'CNY' ? 'CNY' : 'JPY';
+    bdgAmount.value = String(existing.amount);
+  } else {
+    budgetSheetTitle.textContent = `设置预算 · ${bdgCategory.value === 'total' ? '总预算' : bdgCategory.value}`;
+    bdgSheetCur = state.displayCurrency;
+    bdgAmount.value = '';
+  }
+  bdgSaveBtn.disabled = false;
+  syncBudgetSheetUI();
+  budgetBackdrop.hidden = false;
+  budgetSheet.hidden = false;
+}
+
+function closeBudgetSheet() {
+  editingBudgetRaw = null;
+  budgetBackdrop.hidden = true;
+  budgetSheet.hidden = true;
 }
 
 function renderActivityModal() {
@@ -1454,6 +1632,7 @@ function renderScheduleView() {
     }
   }
   frag.appendChild(agCard);
+  frag.appendChild(buildTodoFragment());
 
   viewSchedule.replaceChildren(frag);
   const scroller = renderTimeGrid(gridBox, {
@@ -1469,7 +1648,7 @@ function renderScheduleView() {
   scroller.addEventListener('scroll', () => { calScrollTop = scroller.scrollTop; }, { passive: true });
 }
 
-function renderTodoView() {
+function buildTodoFragment() {
   const todayStr = ymd(new Date());
   const frag = document.createDocumentFragment();
 
@@ -1736,7 +1915,308 @@ function renderTodoView() {
   rtCard.appendChild(rtDet);
   frag.appendChild(rtCard);
 
-  viewTodo.replaceChildren(frag);
+  return frag;
+}
+
+function renderMoneyView() {
+  const cur = state.displayCurrency;
+  const fxRate = normalizeRate(state.fx?.cnyToJpy);
+  const sum = computeMoneySummary(state.expenses, state.budgets, state.moneyMonthOffset, cur, fxRate);
+  const frag = document.createDocumentFragment();
+
+  const notice = snapshotNotice(['expenses', 'budgets']);
+  if (notice) {
+    const wrap = el('section', 'card');
+    wrap.appendChild(notice);
+    frag.appendChild(wrap);
+  }
+
+  // === Card 1: Quick Expense & Income Log + CNY/JPY Switch + FX Rate ===
+  const logCard = el('section', 'card');
+  const head = el('div', 'card-head');
+  const titleBox = el('div');
+  titleBox.append(
+    el('h2', 'card-title', '随手记账'),
+    el('p', 'card-sub', `记账即锁定当日汇率 · ${sum.info.label}`),
+  );
+  const topRight = el('div', 'money-top-right');
+  const fxBtn = el('button', 'fx-pill', `1¥≈${fxRate}円 ↻`);
+  fxBtn.type = 'button';
+  fxBtn.title = '点击刷新实时汇率';
+  fxBtn.addEventListener('click', () => store.refreshFxRate({ onToast: showToast }));
+
+  const curSeg = el('div', 'seg-ctrl');
+  for (const c of ['JPY', 'CNY']) {
+    const b = el('button', `seg-btn${cur === c ? ' active' : ''}`, c === 'JPY' ? '日元' : '人民币');
+    b.type = 'button';
+    b.addEventListener('click', () => store.setDisplayCurrency(c));
+    curSeg.appendChild(b);
+  }
+  topRight.append(fxBtn, curSeg);
+  head.append(titleBox, topRight);
+  logCard.appendChild(head);
+
+  // Shorthand Input Form
+  const qForm = el('form', 'quick-form');
+  qForm.autocomplete = 'off';
+  const qRow = el('div', 'quick-row');
+  const qInput = document.createElement('input');
+  qInput.type = 'text';
+  qInput.id = 'money-quick-input';
+  qInput.className = 'field-input';
+  qInput.placeholder = `速记：拉面 1200jpy、打车 35cny、+奖学金 5000`;
+  qInput.setAttribute('aria-label', '消费速记栏');
+  qInput.enterKeyHint = 'send';
+  qInput.value = moneyQuickDraft;
+  const qBtn = el('button', 'btn primary', '记一笔');
+  qBtn.type = 'submit';
+  qRow.append(qInput, qBtn);
+
+  const qPrev = el('p', 'parse-preview');
+  const updateMoneyPreview = () => {
+    const val = qInput.value.trim();
+    if (!val) {
+      qPrev.hidden = true;
+      qPrev.textContent = '';
+      return;
+    }
+    const parsed = parseExpenseQuickText(val, ymd(new Date()), cur);
+    qPrev.hidden = false;
+    qPrev.replaceChildren();
+    if (parsed.ok) {
+      const it = parsed.item;
+      const other = it.currency === 'JPY' ? 'CNY' : 'JPY';
+      const conv = convertCurrency(it.amount, it.currency, other, fxRate);
+      qPrev.appendChild(
+        el(
+          'span',
+          'preview-ok',
+          `${it.flow === 'in' ? '收入' : it.category} ${fmtAmtCode(it.amount, it.currency)} (≈ ${fmtAmtCode(conv, other)})${it.note ? ` · ${it.note}` : ''}`,
+        ),
+      );
+    } else {
+      qPrev.appendChild(el('span', 'preview-bad', parsed.error));
+    }
+  };
+  qInput.addEventListener('focus', () => { moneyQuickFocused = true; });
+  qInput.addEventListener('blur', () => { moneyQuickFocused = false; });
+  qInput.addEventListener('input', () => {
+    moneyQuickDraft = qInput.value;
+    updateMoneyPreview();
+  });
+  qForm.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const parsed = parseExpenseQuickText(qInput.value, ymd(new Date()), cur);
+    if (!parsed.ok) {
+      updateMoneyPreview();
+      showToast(parsed.error, 'bad');
+      return;
+    }
+    qBtn.disabled = true;
+    moneyQuickDraft = '';
+    qInput.value = '';
+    updateMoneyPreview();
+    await store.saveExpense({ ...parsed.item, rateCnyToJpy: fxRate }, { onToast: showToast });
+    qBtn.disabled = false;
+  });
+  qForm.append(qRow, qPrev);
+  updateMoneyPreview();
+  logCard.appendChild(qForm);
+
+  // 6 Expense Categories + Income Quick Grid
+  const catGrid = el('div', 'money-quick-grid mt-sm');
+  for (const cat of EXPENSE_CATEGORIES) {
+    const b = el('button', 'money-cat-btn');
+    b.type = 'button';
+    b.append(
+      el('span', 'money-cat-emo', cat.emoji),
+      el('span', 'money-cat-lbl', cat.sub || cat.label),
+    );
+    b.addEventListener('click', () => openExpenseSheet({ flow: 'out', category: cat.id, currency: cur }));
+    catGrid.appendChild(b);
+  }
+  const inBtn = el('button', 'money-cat-btn inflow');
+  inBtn.type = 'button';
+  inBtn.append(el('span', 'money-cat-emo', '💰'), el('span', 'money-cat-lbl', '+ 流入'));
+  inBtn.addEventListener('click', () => openExpenseSheet({ flow: 'in', category: '收入', currency: cur }));
+  catGrid.appendChild(inBtn);
+  logCard.appendChild(catGrid);
+  frag.appendChild(logCard);
+
+  // === Card 2: Monthly Summary, Balance & Category Budgets ===
+  const bdgCard = el('section', 'card');
+  const bdgHead = el('div', 'card-head');
+  const mNav = el('div', 'cal-nav');
+  mNav.style.marginBottom = '0';
+  const prevM = el('button', 'cal-nav-btn', '‹');
+  prevM.type = 'button';
+  prevM.setAttribute('aria-label', '上个月');
+  prevM.addEventListener('click', () => store.shiftMoneyMonth(-1));
+  const lblM = el('button', `donut-nav-label${sum.info.offset < 0 ? ' is-past' : ''}`, sum.info.label);
+  lblM.type = 'button';
+  lblM.addEventListener('click', () => store.resetMoneyMonth());
+  const nextM = el('button', 'cal-nav-btn', '›');
+  nextM.type = 'button';
+  nextM.disabled = sum.info.offset >= 0;
+  nextM.setAttribute('aria-label', '下个月');
+  nextM.addEventListener('click', () => store.shiftMoneyMonth(1));
+  mNav.append(prevM, lblM, nextM);
+
+  const setBdgBtn = el('button', 'btn sm', '+ 设预算');
+  setBdgBtn.type = 'button';
+  setBdgBtn.addEventListener('click', () => openBudgetSheet('total'));
+  bdgHead.append(mNav, setBdgBtn);
+  bdgCard.appendChild(bdgHead);
+
+  const strip = el('div', 'money-summary-strip');
+  const statOut = el('div', 'money-stat-box');
+  statOut.append(el('div', 'money-stat-lbl', `${sum.info.label}支出`), el('div', 'money-stat-val', fmtAmt(sum.monthOut, cur)));
+  const statIn = el('div', 'money-stat-box');
+  statIn.append(el('div', 'money-stat-lbl', `${sum.info.label}收入`), el('div', 'money-stat-val in', fmtAmt(sum.monthIn, cur)));
+  const statBal = el('div', 'money-stat-box');
+  statBal.append(
+    el('div', 'money-stat-lbl', '累计结余'),
+    el('div', `money-stat-val${sum.totalBalance < 0 ? ' bad' : ''}`, fmtAmt(sum.totalBalance, cur)),
+  );
+  strip.append(statOut, statIn, statBal);
+  bdgCard.appendChild(strip);
+
+  if (sum.totalBudget) {
+    const tb = sum.totalBudget;
+    const tbWrap = el('div', 'money-total-budget');
+    const tbTop = el('div', 'money-budget-top');
+    tbTop.append(
+      el('strong', '', '本月总预算'),
+      el('span', `budget-row-val${tb.over ? ' over' : ''}`, `${fmtAmt(tb.spent, cur)} / ${fmtAmt(tb.limit, cur)} · ${tb.over ? `超 ${fmtAmt(Math.abs(tb.remaining), cur)}` : `余 ${fmtAmt(tb.remaining, cur)}`}`),
+    );
+    const bar = el('div', 'prog-track');
+    const fill = el('i', 'prog-fill');
+    fill.style.width = `${Math.min(100, tb.pct)}%`;
+    fill.style.background = tb.over ? 'var(--bad)' : tb.pct >= 85 ? 'var(--warn)' : 'var(--accent)';
+    bar.appendChild(fill);
+    tbWrap.append(tbTop, bar);
+    tbWrap.addEventListener('click', () => openBudgetSheet('total'));
+    bdgCard.appendChild(tbWrap);
+  }
+
+  const bdgList = el('div', 'money-budget-list');
+  for (const cat of sum.categories) {
+    const rowBtn = el('button', 'budget-row');
+    rowBtn.type = 'button';
+    const top = el('div', 'budget-row-top');
+    top.appendChild(el('span', '', `${cat.emoji} ${cat.sub || cat.label}`));
+    const rightTxt = cat.budgetLimit > 0
+      ? `${fmtAmt(cat.spent, cur)} / ${fmtAmt(cat.budgetLimit, cur)} (${cat.budgetPct}%)`
+      : `${fmtAmt(cat.spent, cur)} · 点此设预算`;
+    top.appendChild(el('span', `budget-row-val${cat.over ? ' over' : ''}`, rightTxt));
+
+    const bar = el('div', 'prog-track');
+    const fill = el('i', 'prog-fill');
+    const pct = cat.budgetLimit > 0 ? Math.min(100, cat.budgetPct) : Math.min(100, cat.sharePct);
+    fill.style.width = `${pct}%`;
+    fill.style.background = cat.over ? 'var(--bad)' : cat.color;
+    bar.appendChild(fill);
+    rowBtn.append(top, bar);
+    rowBtn.addEventListener('click', () => openBudgetSheet(cat.id));
+    bdgList.appendChild(rowBtn);
+  }
+  bdgCard.appendChild(bdgList);
+  frag.appendChild(bdgCard);
+
+  // === Card 3: Monthly Spending Charts ===
+  const chartCard = el('section', 'card');
+  const chartHead = el('div', 'card-head');
+  chartHead.append(
+    el('h2', 'card-title', `${sum.info.label}消费统计`),
+    el('span', 'card-sub', `日均支出 ${fmtAmt(sum.info.elapsedDays ? sum.monthOut / sum.info.elapsedDays : 0, cur)}`),
+  );
+  chartCard.appendChild(chartHead);
+  const chartsGrid = el('div', 'money-charts-grid');
+  const donutBox = el('div', 'donut-stage');
+  const dailyBox = el('div', 'chart-box');
+  chartsGrid.append(donutBox, dailyBox);
+  chartCard.appendChild(chartsGrid);
+  frag.appendChild(chartCard);
+
+  // === Card 4: Ledger List ===
+  const txCard = el('section', 'card');
+  const txHead = el('div', 'card-head');
+  txHead.append(el('h2', 'card-title', `${sum.info.label}流水 (${sum.monthEntries.length})`));
+  const fSeg = el('div', 'seg-ctrl');
+  for (const opt of [{ id: 'all', label: '全部' }, { id: 'out', label: '支出' }, { id: 'in', label: '收入' }]) {
+    const b = el('button', `seg-btn${state.moneyFlowFilter === opt.id ? ' active' : ''}`, opt.label);
+    b.type = 'button';
+    b.addEventListener('click', () => store.setMoneyFlowFilter(opt.id));
+    fSeg.appendChild(b);
+  }
+  txHead.appendChild(fSeg);
+  txCard.appendChild(txHead);
+
+  const visibleTx = state.moneyFlowFilter === 'all'
+    ? sum.monthEntries
+    : sum.monthEntries.filter((e) => e.flow === state.moneyFlowFilter);
+
+  if (!visibleTx.length) {
+    txCard.appendChild(el('p', 'empty-msg', `${sum.info.label}还没有流水，点上方分类或速记栏记一笔。`));
+  } else {
+    const scroller = el('div', 'tx-scroll');
+    const ul = el('ul', 'tx-list');
+    for (const tx of visibleTx) {
+      const meta = moneyCategoryMeta(tx.category, tx.flow);
+      const li = el('li', 'tx-row');
+      const hit = el('button', 'tx-hit');
+      hit.type = 'button';
+
+      const ic = el('span', 'act-circle sm', meta.emoji);
+      ic.style.setProperty('--act-c', meta.color);
+
+      const info = el('div', 'tx-info');
+      info.append(
+        el('div', 'tx-title', tx.note || (tx.flow === 'in' ? '收入' : meta.label)),
+        el('div', 'tx-meta', `${md(tx.date)} · ${meta.label} · 汇率 ${tx.rateCnyToJpy}`),
+      );
+
+      const amts = el('div', 'tx-amts');
+      const sign = tx.flow === 'in' ? '+' : '-';
+      amts.appendChild(el('div', `tx-amt-orig${tx.flow === 'in' ? ' in' : ''}`, `${sign}${fmtAmtCode(tx.amount, tx.currency)}`));
+      const otherCur = tx.currency === 'JPY' ? 'CNY' : 'JPY';
+      const convVal = entryAmountIn(tx, otherCur, fxRate);
+      amts.appendChild(el('div', 'tx-amt-conv', `≈ ${fmtAmtCode(convVal, otherCur)}`));
+
+      hit.append(ic, info, amts);
+      hit.addEventListener('click', () => openExpenseSheet({ expense: tx }));
+
+      const delBtn = el('button', 'del-btn compact', '×');
+      delBtn.type = 'button';
+      delBtn.setAttribute('aria-label', `删除 ${tx.note || meta.label}`);
+      delBtn.addEventListener('click', () => {
+        armDeleteButton(delBtn, () => store.removeExpense(tx, { onToast: showToast }));
+      });
+      li.append(hit, delBtn);
+      ul.appendChild(li);
+    }
+    scroller.appendChild(ul);
+    txCard.appendChild(scroller);
+  }
+  frag.appendChild(txCard);
+
+  const selStart = moneyQuickFocused ? document.activeElement?.selectionStart : null;
+  viewMoney.replaceChildren(frag);
+  renderMoneyDonut(donutBox, {
+    categories: sum.categories,
+    monthOut: sum.monthOut,
+    displayCurrency: cur,
+    monthLabel: sum.info.label,
+  });
+  renderMoneyDailyBar(dailyBox, { dailySeries: sum.dailySeries, displayCurrency: cur });
+
+  if (moneyQuickFocused) {
+    const newInput = document.getElementById('money-quick-input');
+    if (newInput) {
+      newInput.focus();
+      if (typeof selStart === 'number') newInput.setSelectionRange(selStart, selStart);
+    }
+  }
 }
 
 function renderChildSessions(parentSession, kidsMap, depth = 0) {
@@ -2073,8 +2553,8 @@ function renderAll() {
   const views = {
     log: [viewLog, renderLogView],
     schedule: [viewSchedule, renderScheduleView],
-    todo: [viewTodo, renderTodoView],
     agents: [viewAgents, renderAgentsView],
+    money: [viewMoney, renderMoneyView],
     stats: [viewStats, renderStatsView],
   };
   for (const [key, [view]] of Object.entries(views)) view.hidden = state.tab !== key;
@@ -2325,7 +2805,119 @@ goalEditDelete.addEventListener('click', () => {
 });
 
 document.addEventListener('keydown', (ev) => {
-  if (ev.key === 'Escape' && !goalSheet.hidden) closeGoalSheet();
+  if (ev.key !== 'Escape') return;
+  if (!goalSheet.hidden) closeGoalSheet();
+  if (!expenseSheet.hidden) closeExpenseSheet();
+  if (!budgetSheet.hidden) closeBudgetSheet();
+});
+
+// Expense Bottom Sheet listeners
+expenseSheetClose.addEventListener('click', closeExpenseSheet);
+expenseBackdrop.addEventListener('click', closeExpenseSheet);
+expFlowOut.addEventListener('click', () => {
+  expSheetFlow = 'out';
+  if (expSheetCat === '收入') expSheetCat = '餐饮';
+  syncExpenseSheetUI();
+});
+expFlowIn.addEventListener('click', () => {
+  expSheetFlow = 'in';
+  syncExpenseSheetUI();
+});
+expCurJpy.addEventListener('click', () => {
+  expSheetCur = 'JPY';
+  syncExpenseSheetUI();
+});
+expCurCny.addEventListener('click', () => {
+  expSheetCur = 'CNY';
+  syncExpenseSheetUI();
+});
+expAmount.addEventListener('input', syncExpenseSheetUI);
+
+expenseForm.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const amt = Number(expAmount.value);
+  if (!Number.isFinite(amt) || amt <= 0) {
+    showToast('请输入大于 0 的金额', 'bad');
+    expAmount.focus();
+    return;
+  }
+  expSaveBtn.disabled = true;
+  const ok = await store.saveExpense(
+    {
+      id: editingExpense ? editingExpense.id : '',
+      flow: expSheetFlow,
+      amount: amt,
+      currency: expSheetCur,
+      category: expSheetFlow === 'in' ? '收入' : expSheetCat,
+      date: expDate.value || ymd(new Date()),
+      note: expNote.value.trim(),
+      rateCnyToJpy: editingExpense ? editingExpense.rateCnyToJpy : state.fx?.cnyToJpy,
+    },
+    { onToast: showToast },
+  );
+  expSaveBtn.disabled = false;
+  if (ok) closeExpenseSheet();
+});
+
+expDeleteBtn.addEventListener('click', () => {
+  const target = editingExpense;
+  if (!target) return;
+  armDeleteButton(expDeleteBtn, async () => {
+    const ok = await store.removeExpense(target, { onToast: showToast });
+    if (ok) closeExpenseSheet();
+  });
+});
+
+// Budget Bottom Sheet listeners
+budgetSheetClose.addEventListener('click', closeBudgetSheet);
+budgetBackdrop.addEventListener('click', closeBudgetSheet);
+bdgCategory.addEventListener('change', () => {
+  const existing = state.budgets.find((b) => String(b.category).toLowerCase() === bdgCategory.value.toLowerCase());
+  if (existing) {
+    bdgSheetCur = existing.currency === 'CNY' ? 'CNY' : 'JPY';
+    bdgAmount.value = String(existing.amount);
+  }
+  syncBudgetSheetUI();
+});
+bdgCurJpy.addEventListener('click', () => {
+  bdgSheetCur = 'JPY';
+  syncBudgetSheetUI();
+});
+bdgCurCny.addEventListener('click', () => {
+  bdgSheetCur = 'CNY';
+  syncBudgetSheetUI();
+});
+bdgAmount.addEventListener('input', syncBudgetSheetUI);
+
+budgetForm.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const amt = Number(bdgAmount.value);
+  if (!Number.isFinite(amt) || amt <= 0) {
+    showToast('请输入大于 0 的预算金额', 'bad');
+    bdgAmount.focus();
+    return;
+  }
+  bdgSaveBtn.disabled = true;
+  const ok = await store.saveBudget(
+    {
+      id: editingBudgetRaw ? editingBudgetRaw.id : '',
+      category: bdgCategory.value,
+      amount: amt,
+      currency: bdgSheetCur,
+    },
+    { onToast: showToast },
+  );
+  bdgSaveBtn.disabled = false;
+  if (ok) closeBudgetSheet();
+});
+
+bdgDeleteBtn.addEventListener('click', () => {
+  const target = editingBudgetRaw;
+  if (!target) return;
+  armDeleteButton(bdgDeleteBtn, async () => {
+    const ok = await store.removeBudget(target, { onToast: showToast });
+    if (ok) closeBudgetSheet();
+  });
 });
 
 // Custom Activity Modal listeners
@@ -2525,7 +3117,7 @@ let resizeTimer = 0;
 window.addEventListener('resize', () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
-    if (state.tab === 'stats' || state.tab === 'agents') renderAll();
+    if (state.tab === 'stats' || state.tab === 'agents' || state.tab === 'money') renderAll();
   }, 150);
 });
 

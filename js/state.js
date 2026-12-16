@@ -2,12 +2,16 @@ import {
   clearConfig,
   createCalendarEvent,
   deleteActivity,
+  deleteBudget,
   deleteCalendarEvent,
+  deleteExpense,
   deleteGoal,
   deleteRoutine,
   deleteTime,
   deleteTodo,
   fetchCalendar,
+  fetchFxRate,
+  fetchPublicFxRate,
   fetchSnapshot,
   importTimeBatch,
   isConfigured,
@@ -20,17 +24,63 @@ import {
   updateCalendarEvent,
   updateTime,
   upsertActivity,
+  upsertBudget,
+  upsertExpense,
   upsertGoal,
   upsertRoutine,
   upsertTodo,
 } from './api.js';
 import { calendarDays } from './calendar.js';
 import { createMockSnapshot } from './mock.js';
+import { DEFAULT_FX_RATE, convertCurrency, normalizeRate } from './money.js';
 import { addDays, combineDateAndTimeIso, formatLocalIso, hm, setCustomActivities, ymd } from './presets.js';
 
 const THEME_KEY = 'wfh_theme_v1';
 const DEMO_KEY = 'wfh_demo_state_v2';
 const CAL_VIEW_KEY = 'wfh_cal_view_v1';
+const CURRENCY_KEY = 'wfh_currency_v1';
+const LIVE_CACHE_KEY = 'wfh_live_cache_v1';
+
+function loadCurrencyPref() {
+  try {
+    return localStorage.getItem(CURRENCY_KEY) === 'CNY' ? 'CNY' : 'JPY';
+  } catch {
+    return 'JPY';
+  }
+}
+
+function saveCurrencyPref(cur) {
+  try {
+    localStorage.setItem(CURRENCY_KEY, cur === 'CNY' ? 'CNY' : 'JPY');
+  } catch {
+    // ignore
+  }
+}
+
+function loadLiveCache() {
+  try {
+    const raw = localStorage.getItem(LIVE_CACHE_KEY);
+    if (!raw) return null;
+    const p = JSON.parse(raw);
+    if (!p || !Array.isArray(p.entries)) return null;
+    return {
+      entries: p.entries,
+      goals: Array.isArray(p.goals) ? p.goals : [],
+      customActivities: Array.isArray(p.customActivities) ? p.customActivities : [],
+      sessions: Array.isArray(p.sessions) ? p.sessions : [],
+      usage: Array.isArray(p.usage) ? p.usage : [],
+      calendarEvents: Array.isArray(p.calendarEvents) ? p.calendarEvents : [],
+      routines: Array.isArray(p.routines) ? p.routines : [],
+      todos: Array.isArray(p.todos) ? p.todos : [],
+      expenses: Array.isArray(p.expenses) ? p.expenses : [],
+      budgets: Array.isArray(p.budgets) ? p.budgets : [],
+      fx: p.fx && typeof p.fx === 'object' ? p.fx : { cnyToJpy: DEFAULT_FX_RATE, updatedAt: '', source: '' },
+      serverTime: String(p.serverTime || ''),
+    };
+  } catch {
+    return null;
+  }
+}
 
 function loadCalView() {
   try {
@@ -106,6 +156,9 @@ function loadDemoSnapshot() {
           calendarEvents: Array.isArray(parsed.calendarEvents) ? parsed.calendarEvents : [],
           routines: Array.isArray(parsed.routines) ? parsed.routines : [],
           todos: Array.isArray(parsed.todos) ? parsed.todos : [],
+          expenses: Array.isArray(parsed.expenses) ? parsed.expenses : [],
+          budgets: Array.isArray(parsed.budgets) ? parsed.budgets : [],
+          fx: parsed.fx && typeof parsed.fx === 'object' ? parsed.fx : { cnyToJpy: DEFAULT_FX_RATE, updatedAt: '', source: 'demo' },
           serverTime: String(parsed.serverTime || ''),
         };
       }
@@ -123,6 +176,9 @@ function loadDemoSnapshot() {
     calendarEvents: fresh.calendar_events,
     routines: fresh.routines,
     todos: fresh.todos,
+    expenses: fresh.expenses || [],
+    budgets: fresh.budgets || [],
+    fx: fresh.fx || { cnyToJpy: DEFAULT_FX_RATE, updatedAt: '', source: 'demo' },
     serverTime: fresh.serverTime,
   };
 }
@@ -139,6 +195,9 @@ function persistDemoIfNeeded(state) {
       calendarEvents: state.calendarEvents,
       routines: state.routines,
       todos: state.todos,
+      expenses: state.expenses,
+      budgets: state.budgets,
+      fx: state.fx,
       serverTime: state.serverTime,
     }));
   } catch {
@@ -149,9 +208,10 @@ function persistDemoIfNeeded(state) {
 export function createStore() {
   const config = loadConfig();
   const demo = !isConfigured(config);
+  const liveCached = !demo ? loadLiveCache() : null;
   const initial = demo
     ? loadDemoSnapshot()
-    : {
+    : (liveCached || {
         entries: [],
         goals: [],
         customActivities: [],
@@ -160,8 +220,11 @@ export function createStore() {
         calendarEvents: [],
         routines: [],
         todos: [],
+        expenses: [],
+        budgets: [],
+        fx: { cnyToJpy: DEFAULT_FX_RATE, updatedAt: '', source: '' },
         serverTime: '',
-      };
+      });
 
   setCustomActivities(initial.customActivities);
 
@@ -169,7 +232,7 @@ export function createStore() {
     config,
     isDemo: demo,
     theme: loadTheme(),
-    tab: 'log', // 'log' | 'schedule' | 'todo' | 'agents' | 'stats'
+    tab: 'log', // 'log' | 'schedule' | 'agents' | 'money' | 'stats'
     selectedDate: ymd(new Date()),
     recentScope: 'today', // 'today' | 'all'
     donutDayOffset: 0, // 0 = today, -1 = yesterday, ...
@@ -177,6 +240,9 @@ export function createStore() {
     calView: loadCalView(), // '3day' | 'week'
     calAnchor: ymd(new Date()),
     todoFilter: 'open', // 'open' | 'done'
+    displayCurrency: loadCurrencyPref(), // 'JPY' | 'CNY'
+    moneyMonthOffset: 0, // 0 = this month, -1 = last month, ...
+    moneyFlowFilter: 'all', // 'all' | 'out' | 'in'
     statsRange: 'this_week', // 'this_week' | 'last_week' | 'last_30d'
     trendMode: 'category', // 'category' | 'activity'
     heatmapActivity: 'Research',
@@ -188,6 +254,9 @@ export function createStore() {
     calendarEvents: initial.calendarEvents,
     routines: initial.routines,
     todos: initial.todos,
+    expenses: initial.expenses,
+    budgets: initial.budgets,
+    fx: initial.fx,
     serverTime: initial.serverTime,
     snapshotMissing: [],
     calendarError: '',
@@ -199,6 +268,28 @@ export function createStore() {
     editingEntry: null,
     activityModal: { open: false, defaultCategory: 'work', editingId: '' },
     restShownCount: 3,
+  };
+
+  const persistLiveCache = () => {
+    if (state.isDemo) return;
+    try {
+      localStorage.setItem(LIVE_CACHE_KEY, JSON.stringify({
+        entries: state.entries,
+        goals: state.goals,
+        customActivities: state.customActivities,
+        sessions: state.sessions,
+        usage: state.usage,
+        calendarEvents: state.calendarEvents,
+        routines: state.routines,
+        todos: state.todos,
+        expenses: state.expenses,
+        budgets: state.budgets,
+        fx: state.fx,
+        serverTime: state.serverTime,
+      }));
+    } catch {
+      // ignore
+    }
   };
 
   const listeners = new Set();
@@ -220,9 +311,36 @@ export function createStore() {
     state.calendarEvents = snap.calendarEvents || [];
     state.routines = snap.routines || [];
     state.todos = snap.todos || [];
+    state.expenses = snap.expenses || [];
+    state.budgets = snap.budgets || [];
+    if (snap.fx && snap.fx.source !== 'fallback' && Number(snap.fx.cnyToJpy) > 5) {
+      state.fx = snap.fx;
+    }
     state.serverTime = snap.serverTime || '';
     state.snapshotMissing = snap.missing || [];
     state.calendarError = snap.calendarError || '';
+  };
+
+  let fxPending = null;
+  const ensureFreshFx = async () => {
+    const curFx = state.fx;
+    const ageMs = curFx?.updatedAt ? Date.now() - Date.parse(curFx.updatedAt) : Infinity;
+    const needsRefresh = !curFx || curFx.source === 'fallback' || !curFx.updatedAt || !Number.isFinite(ageMs) || ageMs > 6 * 3600000;
+    if (!needsRefresh || typeof fetch !== 'function') return curFx;
+    if (fxPending) return fxPending;
+    fxPending = fetchPublicFxRate()
+      .then((fx) => {
+        if (fx && Number(fx.cnyToJpy) > 5) {
+          state.fx = fx;
+          persistDemoIfNeeded(state);
+          persistLiveCache();
+          notify();
+        }
+        return fx;
+      })
+      .catch(() => curFx)
+      .finally(() => { fxPending = null; });
+    return fxPending;
   };
 
   let calReqSeq = 0;
@@ -270,7 +388,7 @@ export function createStore() {
       return () => listeners.delete(fn);
     },
     setTab(tab) {
-      state.tab = tab;
+      state.tab = tab === 'todo' ? 'schedule' : tab;
       notify();
     },
     setTheme(theme) {
@@ -370,6 +488,28 @@ export function createStore() {
       state.todoFilter = filter;
       notify();
     },
+    setDisplayCurrency(cur) {
+      state.displayCurrency = cur === 'CNY' ? 'CNY' : 'JPY';
+      saveCurrencyPref(state.displayCurrency);
+      notify();
+    },
+    shiftMoneyMonth(delta) {
+      const next = Math.min(0, state.moneyMonthOffset + delta);
+      if (next !== state.moneyMonthOffset) {
+        state.moneyMonthOffset = next;
+        notify();
+      }
+    },
+    resetMoneyMonth() {
+      if (state.moneyMonthOffset !== 0) {
+        state.moneyMonthOffset = 0;
+        notify();
+      }
+    },
+    setMoneyFlowFilter(filter) {
+      state.moneyFlowFilter = filter === 'in' || filter === 'out' ? filter : 'all';
+      notify();
+    },
     setStatsRange(range) {
       state.statsRange = range;
       notify();
@@ -454,6 +594,9 @@ export function createStore() {
         calendarEvents: fresh.calendar_events,
         routines: fresh.routines,
         todos: fresh.todos,
+        expenses: fresh.expenses || [],
+        budgets: fresh.budgets || [],
+        fx: fresh.fx,
         serverTime: fresh.serverTime,
       });
       persistDemoIfNeeded(state);
@@ -467,6 +610,7 @@ export function createStore() {
         state.calendarEvents = fresh.calendar_events.concat(
           state.calendarEvents.filter((e) => String(e?.id || '').startsWith('usr_')),
         );
+        if (fresh.fx) state.fx = fresh.fx;
         state.serverTime = fresh.serverTime;
         persistDemoIfNeeded(state);
         notify();
@@ -476,19 +620,23 @@ export function createStore() {
       state.syncing = true;
       state.syncError = '';
       notify();
+      const calPromise = loadCalendar({ force: true });
+      ensureFreshFx();
       try {
         const snap = await fetchSnapshot(state.config);
         applySnapshot(snap);
         state.syncing = false;
+        persistLiveCache();
         notify();
-        loadCalendar({ force: true });
         if (onToast) onToast(`已同步 · ${snap.entries.length} 条记录`, 'ok');
+        await calPromise;
         return true;
       } catch (err) {
         state.syncing = false;
         state.syncError = err.message || '同步失败';
         notify();
         if (onToast) onToast(state.syncError, 'bad');
+        await calPromise;
         return false;
       }
     },
@@ -510,6 +658,11 @@ export function createStore() {
       state.isDemo = true;
       state.syncError = '';
       state.calApi = emptyCalApi();
+      try {
+        localStorage.removeItem(LIVE_CACHE_KEY);
+      } catch {
+        // ignore
+      }
       applySnapshot(loadDemoSnapshot());
       notify();
     },
@@ -976,6 +1129,179 @@ export function createStore() {
       } catch (err) {
         if (onToast) onToast(`导入失败：${err.message}`, 'bad');
         throw err;
+      }
+    },
+    async refreshFxRate({ onToast } = {}) {
+      try {
+        const fx = state.isDemo
+          ? await fetchPublicFxRate()
+          : await fetchFxRate(state.config, { force: true });
+        if (fx && Number(fx.cnyToJpy) > 5) {
+          state.fx = fx;
+          persistDemoIfNeeded(state);
+          persistLiveCache();
+          notify();
+          if (onToast) onToast(`实时汇率已更新：1 CNY = ${fx.cnyToJpy} JPY`, 'ok');
+        }
+        return fx;
+      } catch (err) {
+        if (onToast) onToast(`更新汇率失败：${err.message}`, 'bad');
+        return null;
+      }
+    },
+    async saveExpense(input, { onToast } = {}) {
+      const rawAmt = Number(input.amount);
+      if (!Number.isFinite(rawAmt) || rawAmt <= 0) return false;
+      const flow = input.flow === 'in' ? 'in' : 'out';
+      const currency = String(input.currency || 'JPY').toUpperCase() === 'CNY' ? 'CNY' : 'JPY';
+      const amount = currency === 'JPY' ? Math.round(rawAmt) : Math.round(rawAmt * 100) / 100;
+      const prevList = state.expenses.map((e) => ({ ...e }));
+      const idx = input.id ? state.expenses.findIndex((e) => String(e.id || '') === String(input.id)) : -1;
+      const isEdit = idx >= 0;
+      const existing = isEdit ? state.expenses[idx] : null;
+      const rate = isEdit && !input.forceRate
+        ? normalizeRate(existing.rateCnyToJpy || state.fx?.cnyToJpy)
+        : normalizeRate(input.rateCnyToJpy || state.fx?.cnyToJpy);
+      const amountJpy = currency === 'JPY' ? amount : convertCurrency(amount, 'CNY', 'JPY', rate);
+      const amountCny = currency === 'CNY' ? amount : convertCurrency(amount, 'JPY', 'CNY', rate);
+      const dateStr = input.date || (existing && existing.date) || ymd(new Date());
+      const tsStr = input.timestamp
+        || (existing && existing.date === dateStr && existing.timestamp)
+        || (dateStr === ymd(new Date()) ? formatLocalIso(new Date()) : combineDateAndTimeIso(dateStr, '12:00'));
+
+      const nextExp = {
+        id: input.id || `exp_${Date.now()}`,
+        date: dateStr,
+        timestamp: tsStr,
+        flow,
+        amount,
+        currency,
+        rateCnyToJpy: Math.round(rate * 10000) / 10000,
+        amountJpy,
+        amountCny,
+        category: String(input.category || (flow === 'in' ? '收入' : '其他')).trim(),
+        note: String(input.note || '').trim(),
+        source: state.isDemo ? 'Demo' : (existing?.source || 'PWA'),
+      };
+
+      state.expenses = isEdit
+        ? state.expenses.map((e, i) => (i === idx ? nextExp : e))
+        : [nextExp].concat(state.expenses);
+      persistDemoIfNeeded(state);
+      persistLiveCache();
+      notify();
+
+      if (state.isDemo) {
+        if (onToast) onToast(isEdit ? '已更新账目' : `已记一笔：${nextExp.category}`, 'ok');
+        return true;
+      }
+
+      try {
+        const res = await upsertExpense(state.config, nextExp);
+        if (res.expense) {
+          state.expenses = state.expenses.map((e) => (e === nextExp || String(e.id) === String(nextExp.id) ? res.expense : e));
+          persistLiveCache();
+          notify();
+        }
+        if (onToast) onToast(isEdit ? '已更新账目' : `已记一笔：${nextExp.category}`, 'ok');
+        return true;
+      } catch (err) {
+        state.expenses = prevList;
+        persistLiveCache();
+        notify();
+        if (onToast) onToast(`记账失败：${err.message}`, 'bad');
+        return false;
+      }
+    },
+    async removeExpense(exp, { onToast } = {}) {
+      const idx = state.expenses.indexOf(exp);
+      if (idx < 0) return false;
+      state.expenses.splice(idx, 1);
+      persistDemoIfNeeded(state);
+      persistLiveCache();
+      notify();
+
+      if (state.isDemo) {
+        if (onToast) onToast('已删除这笔记录', 'ok');
+        return true;
+      }
+      try {
+        await deleteExpense(state.config, exp.id);
+        if (onToast) onToast('已删除这笔记录', 'ok');
+        return true;
+      } catch (err) {
+        state.expenses.splice(idx, 0, exp);
+        persistLiveCache();
+        notify();
+        if (onToast) onToast(`删除失败：${err.message}`, 'bad');
+        return false;
+      }
+    },
+    async saveBudget(input, { onToast } = {}) {
+      const category = String(input.category || '').trim();
+      const rawAmt = Number(input.amount);
+      if (!category || !Number.isFinite(rawAmt) || rawAmt <= 0) return false;
+      const currency = String(input.currency || 'JPY').toUpperCase() === 'CNY' ? 'CNY' : 'JPY';
+      const amount = currency === 'JPY' ? Math.round(rawAmt) : Math.round(rawAmt * 100) / 100;
+      const prev = state.budgets.map((b) => ({ ...b }));
+      const idx = state.budgets.findIndex(
+        (b) => (input.id && String(b.id) === String(input.id)) || String(b.category).toLowerCase() === category.toLowerCase(),
+      );
+      const isEdit = idx >= 0;
+      const nextBudget = {
+        id: input.id || (isEdit && state.budgets[idx].id) || `bdg_${Date.now()}`,
+        category,
+        amount,
+        currency,
+      };
+      state.budgets = isEdit
+        ? state.budgets.map((b, i) => (i === idx ? nextBudget : b))
+        : state.budgets.concat(nextBudget);
+      persistDemoIfNeeded(state);
+      persistLiveCache();
+      notify();
+
+      if (state.isDemo) {
+        if (onToast) onToast(`已保存预算：${category === 'total' ? '总预算' : category}`, 'ok');
+        return true;
+      }
+      try {
+        const res = await upsertBudget(state.config, nextBudget);
+        if (res.budget && res.budget.id) nextBudget.id = res.budget.id;
+        persistLiveCache();
+        notify();
+        if (onToast) onToast(`已保存预算：${category === 'total' ? '总预算' : category}`, 'ok');
+        return true;
+      } catch (err) {
+        state.budgets = prev;
+        persistLiveCache();
+        notify();
+        if (onToast) onToast(`保存预算失败：${err.message}`, 'bad');
+        return false;
+      }
+    },
+    async removeBudget(budget, { onToast } = {}) {
+      const idx = state.budgets.indexOf(budget);
+      if (idx < 0) return false;
+      state.budgets.splice(idx, 1);
+      persistDemoIfNeeded(state);
+      persistLiveCache();
+      notify();
+
+      if (state.isDemo) {
+        if (onToast) onToast('已删除预算', 'ok');
+        return true;
+      }
+      try {
+        await deleteBudget(state.config, budget);
+        if (onToast) onToast('已删除预算', 'ok');
+        return true;
+      } catch (err) {
+        state.budgets.splice(idx, 0, budget);
+        persistLiveCache();
+        notify();
+        if (onToast) onToast(`删除预算失败：${err.message}`, 'bad');
+        return false;
       }
     },
   };

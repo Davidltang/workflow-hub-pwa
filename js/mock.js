@@ -327,6 +327,47 @@ export function createMockSnapshot(now = new Date()) {
     cacheRead: u.cacheRead,
   }));
 
+  const fxRate = 24.14;
+  const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
+  const dInMonth = (dayNum) => ymd(new Date(today.getFullYear(), today.getMonth(), Math.min(dayNum, today.getDate())));
+  const mkExp = (id, dayDate, hr, flow, amount, currency, category, note) => {
+    const amountJpy = currency === 'JPY' ? Math.round(amount) : Math.round(amount * fxRate);
+    const amountCny = currency === 'CNY' ? Math.round(amount * 100) / 100 : Math.round((amount / fxRate) * 100) / 100;
+    return {
+      id,
+      date: ymd(dayDate),
+      timestamp: isoAt(dayDate, hr, 15),
+      flow,
+      amount,
+      currency,
+      rateCnyToJpy: fxRate,
+      amountJpy,
+      amountCny,
+      category,
+      note,
+      source: 'Demo',
+    };
+  };
+
+  const expenses = [
+    mkExp('demo_e1', monthStart, 9, 'in', 180000, 'JPY', '收入', '本月生活费 / 奖学金'),
+    mkExp('demo_e2', monthStart, 10, 'out', 68000, 'JPY', '房租', '月租 + 水电网'),
+    mkExp('demo_e3', d0, 12, 'out', 1150, 'JPY', '餐饮', '学校食堂拉面'),
+    mkExp('demo_e4', d1, 19, 'out', 48, 'CNY', '购物', '淘宝日用品'),
+    mkExp('demo_e5', d2, 16, 'out', 900, 'JPY', '娱乐', 'Maimai 投币'),
+    mkExp('demo_e6', d3, 9, 'out', 640, 'JPY', '交通', '电车通勤往返'),
+    mkExp('demo_e7', d4, 15, 'out', 580, 'JPY', '餐饮', '冰美式 + 三明治'),
+    mkExp('demo_e8', d5, 14, 'out', 120, 'CNY', '其他', '云盘订阅 / 杂项'),
+  ];
+  void dInMonth;
+
+  const budgets = [
+    { id: 'demo_b_tot', category: 'total', amount: 150000, currency: 'JPY' },
+    { id: 'demo_b_food', category: '餐饮', amount: 40000, currency: 'JPY' },
+    { id: 'demo_b_rent', category: '房租', amount: 72000, currency: 'JPY' },
+    { id: 'demo_b_joy', category: '娱乐', amount: 15000, currency: 'JPY' },
+  ];
+
   return {
     ok: true,
     time_days,
@@ -337,6 +378,9 @@ export function createMockSnapshot(now = new Date()) {
     calendar_events,
     routines,
     todos,
+    expenses,
+    budgets,
+    fx: { cnyToJpy: fxRate, updatedAt: formatLocalIso(now), source: 'demo' },
     serverTime: formatLocalIso(now),
   };
 }
