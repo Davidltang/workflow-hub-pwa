@@ -73,6 +73,8 @@ export const INCOME_CATEGORY = {
   aliases: ['收入', '流入', '工资', '奖学金', '生活费', '兼职', '报销', '转账', '期初', '初始', '余额', '红包', '退款', 'income', 'salary'],
 };
 
+export const ACCOUNT_EMOJI_CHOICES = ['💬', '🏦', '🅿️', '💴', '🚃', '💳', '👛', '🪙', '📱', '💼'];
+
 export function moneyCategoryMeta(cat, flow = 'out') {
   if (flow === 'in') return INCOME_CATEGORY;
   const raw = String(cat || '').trim().toLowerCase();
@@ -353,6 +355,74 @@ export function computeMoneySummary(
     categories,
     dailySeries,
     monthEntries,
+  };
+}
+
+export function computeAccountsSummary(accounts, expenses, displayCurrency = 'JPY', fxRate = DEFAULT_FX_RATE) {
+  const cur = String(displayCurrency || 'JPY').toUpperCase() === 'CNY' ? 'CNY' : 'JPY';
+  const otherCur = cur === 'JPY' ? 'CNY' : 'JPY';
+  const rate = normalizeRate(fxRate);
+  const roundCur = (v, c) => (c === 'CNY' ? Math.round(v * 100) / 100 : Math.round(v));
+
+  let totalAccounts = 0;
+  let totalAccountsOther = 0;
+  let latestUpdatedMs = 0;
+  let latestUpdatedAt = '';
+
+  const items = (Array.isArray(accounts) ? accounts : [])
+    .filter((a) => a && a.name && Number.isFinite(Number(a.balance)))
+    .map((a) => {
+      const bal = Number(a.balance);
+      const aCur = String(a.currency || 'JPY').toUpperCase() === 'CNY' ? 'CNY' : 'JPY';
+      const displayValue = convertCurrency(bal, aCur, cur, rate);
+      const otherValue = convertCurrency(bal, aCur, otherCur, rate);
+      totalAccounts += displayValue;
+      totalAccountsOther += otherValue;
+
+      const ms = a.updatedAt ? Date.parse(a.updatedAt) : NaN;
+      if (Number.isFinite(ms) && ms > latestUpdatedMs) {
+        latestUpdatedMs = ms;
+        latestUpdatedAt = String(a.updatedAt);
+      }
+
+      return {
+        ...a,
+        currency: aCur,
+        displayValue,
+        otherValue,
+        otherCur,
+      };
+    });
+
+  totalAccounts = roundCur(totalAccounts, cur);
+  totalAccountsOther = roundCur(totalAccountsOther, otherCur);
+
+  let netSinceCheck = 0;
+  if (latestUpdatedMs > 0) {
+    const latestDateYmd = latestUpdatedAt.slice(0, 10);
+    for (const e of Array.isArray(expenses) ? expenses : []) {
+      if (!e || !(Number(e.amount) > 0)) continue;
+      const eMs = e.timestamp ? Date.parse(e.timestamp) : NaN;
+      const isAfter = Number.isFinite(eMs)
+        ? eMs > latestUpdatedMs
+        : Boolean(e.date && latestDateYmd && e.date > latestDateYmd);
+      if (!isAfter) continue;
+      const val = entryAmountIn(e, cur, rate);
+      netSinceCheck += e.flow === 'in' ? val : -val;
+    }
+  }
+  netSinceCheck = roundCur(netSinceCheck, cur);
+  const estimatedBalance = roundCur(totalAccounts + netSinceCheck, cur);
+
+  return {
+    items,
+    totalAccounts,
+    totalAccountsOther,
+    otherCur,
+    latestUpdatedAt,
+    netSinceCheck,
+    estimatedBalance,
+    hasPostCheckActivity: netSinceCheck !== 0,
   };
 }
 

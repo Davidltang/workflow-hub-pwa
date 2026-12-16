@@ -131,10 +131,11 @@ export async function fetchSnapshot(cfg) {
     todos: Array.isArray(data.todos) ? data.todos : [],
     expenses: Array.isArray(data.expenses) ? data.expenses : [],
     budgets: Array.isArray(data.budgets) ? data.budgets : [],
+    accounts: Array.isArray(data.accounts) ? data.accounts : [],
     fx: data.fx && typeof data.fx === 'object' ? data.fx : null,
     serverTime: String(data.serverTime || ''),
     // Snapshot keys the deployed Apps Script did not return (an older deployment)
-    missing: ['calendar_events', 'todos', 'routines', 'expenses', 'budgets'].filter((k) => !Array.isArray(data[k])),
+    missing: ['calendar_events', 'todos', 'routines', 'expenses', 'budgets', 'accounts'].filter((k) => !Array.isArray(data[k])),
     calendarError: String(data.calendar_error || data.calendarError || ''),
   };
 }
@@ -417,6 +418,26 @@ export function deleteBudget(cfg, budget) {
     action: 'delete_budget',
     id: budget.id || '',
     category: budget.category || '',
+  });
+}
+
+export function upsertAccount(cfg, account) {
+  return postHub(cfg, {
+    action: 'upsert_account',
+    id: account.id || '',
+    name: account.name,
+    emoji: account.emoji || '💳',
+    balance: account.balance,
+    currency: account.currency || 'JPY',
+    updatedAt: account.updatedAt || '',
+  });
+}
+
+export function deleteAccount(cfg, account) {
+  return postHub(cfg, {
+    action: 'delete_account',
+    id: account.id || '',
+    name: account.name || '',
   });
 }
 

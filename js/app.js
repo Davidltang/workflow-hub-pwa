@@ -20,7 +20,9 @@ import {
   renderUsageChart,
 } from './charts.js';
 import {
+  ACCOUNT_EMOJI_CHOICES,
   EXPENSE_CATEGORIES,
+  computeAccountsSummary,
   computeMoneySummary,
   convertCurrency,
   entryAmountIn,
@@ -81,6 +83,8 @@ const btnRefresh = document.getElementById('btn-refresh');
 const btnSettings = document.getElementById('btn-settings');
 const connDot = document.getElementById('conn-dot');
 const demoBanner = document.getElementById('demo-banner');
+const syncErrBanner = document.getElementById('sync-err-banner');
+const syncErrText = document.getElementById('sync-err-text');
 const appMain = document.getElementById('app-main');
 const ptrIndicator = document.getElementById('ptr-indicator');
 const ptrText = document.getElementById('ptr-text');
@@ -193,6 +197,25 @@ const bdgCurCny = document.getElementById('bdg-cur-cny');
 const bdgConvHint = document.getElementById('bdg-conv-hint');
 const bdgDeleteBtn = document.getElementById('bdg-delete-btn');
 const bdgSaveBtn = document.getElementById('bdg-save-btn');
+
+// Account Balance Sheet refs
+const accountBackdrop = document.getElementById('account-backdrop');
+const accountSheet = document.getElementById('account-sheet');
+const accSheetTitle = document.getElementById('acc-sheet-title');
+const accSheetClose = document.getElementById('acc-sheet-close');
+const accountForm = document.getElementById('account-form');
+const accName = document.getElementById('acc-name');
+const accEmojiRow = document.getElementById('acc-emoji-row');
+const accEmoji = document.getElementById('acc-emoji');
+const accBalance = document.getElementById('acc-balance');
+const accCurJpy = document.getElementById('acc-cur-jpy');
+const accCurCny = document.getElementById('acc-cur-cny');
+const accConvHint = document.getElementById('acc-conv-hint');
+const accDeltaInput = document.getElementById('acc-delta-input');
+const accDeltaSub = document.getElementById('acc-delta-sub');
+const accDeltaAdd = document.getElementById('acc-delta-add');
+const accDeleteBtn = document.getElementById('acc-delete-btn');
+const accSaveBtn = document.getElementById('acc-save-btn');
 
 // Add / Manage Custom Activity Modal refs
 const actBackdrop = document.getElementById('act-backdrop');
@@ -314,11 +337,18 @@ function renderHeader() {
   const split = computeTimeSplit(state.entries);
   const todaySum = split.day.reduce((s, r) => s + r.minutes, 0);
   const workingCount = state.sessions.filter((s) => s.status === '进行中').length;
-  headerSubtitle.textContent = `${todayText} · 今日已记 ${dur(todaySum)}${workingCount ? ` · ${workingCount} 个 AI 进行中` : ''}`;
+  const syncText = !state.isDemo && state.pendingSyncCount > 0
+    ? ` · ${state.syncing ? '同步中' : '待同步'} ${state.pendingSyncCount}`
+    : '';
+  headerSubtitle.textContent = `${todayText} · 今日已记 ${dur(todaySum)}${workingCount ? ` · ${workingCount} 个 AI` : ''}${syncText}`;
 
   btnRefresh.classList.toggle('spinning', state.syncing);
-  connDot.className = `conn-dot ${state.isDemo ? 'demo' : state.syncError ? 'err' : 'ok'}`;
+  connDot.className = `conn-dot ${
+    state.isDemo ? 'demo' : state.syncError ? 'err' : state.pendingSyncCount > 0 ? 'pending' : 'ok'
+  }`;
   demoBanner.hidden = !state.isDemo;
+  syncErrBanner.hidden = state.isDemo || !state.syncError;
+  if (state.syncError) syncErrText.textContent = state.syncError;
 }
 
 function renderSheet() {
@@ -583,6 +613,68 @@ function closeBudgetSheet() {
   editingBudgetRaw = null;
   budgetBackdrop.hidden = true;
   budgetSheet.hidden = true;
+}
+
+let editingAccount = null;
+let accSheetCur = 'JPY';
+
+function syncAccountSheetUI() {
+  accCurJpy.classList.toggle('active', accSheetCur === 'JPY');
+  accCurCny.classList.toggle('active', accSheetCur === 'CNY');
+  const rate = normalizeRate(state.fx?.cnyToJpy);
+  const bal = Number(accBalance.value);
+  if (Number.isFinite(bal)) {
+    const other = accSheetCur === 'JPY' ? 'CNY' : 'JPY';
+    const conv = convertCurrency(bal, accSheetCur, other, rate);
+    accConvHint.textContent = `按实时汇率 1 CNY = ${rate} JPY · 折合 ${fmtAmtCode(conv, other)}`;
+  } else {
+    accConvHint.textContent = `按实时汇率 1 CNY = ${rate} JPY 自动换算`;
+  }
+}
+
+function renderAccountEmojiPicker() {
+  accEmojiRow.replaceChildren();
+  for (const emo of ACCOUNT_EMOJI_CHOICES) {
+    const b = el('button', 'emoji-pick', emo);
+    b.type = 'button';
+    b.addEventListener('click', () => { accEmoji.value = emo; });
+    accEmojiRow.appendChild(b);
+  }
+}
+
+function openAccountSheet(acc = null) {
+  editingAccount = acc;
+  if (acc) {
+    accSheetTitle.textContent = `更新余额 · ${acc.name}`;
+    accName.value = acc.name;
+    accEmoji.value = acc.emoji || '💳';
+    accSheetCur = acc.currency === 'CNY' ? 'CNY' : 'JPY';
+    accBalance.value = String(acc.balance);
+    accDeleteBtn.hidden = false;
+    accDeleteBtn.disabled = false;
+    accDeleteBtn.dataset.armed = '';
+    accDeleteBtn.classList.remove('armed');
+    accDeleteBtn.textContent = '删除账户';
+  } else {
+    accSheetTitle.textContent = '添加余额账户';
+    accName.value = '';
+    accEmoji.value = '💳';
+    accSheetCur = state.displayCurrency;
+    accBalance.value = '';
+    accDeleteBtn.hidden = true;
+  }
+  accDeltaInput.value = '';
+  accSaveBtn.disabled = false;
+  renderAccountEmojiPicker();
+  syncAccountSheetUI();
+  accountBackdrop.hidden = false;
+  accountSheet.hidden = false;
+}
+
+function closeAccountSheet() {
+  editingAccount = null;
+  accountBackdrop.hidden = true;
+  accountSheet.hidden = true;
 }
 
 function renderActivityModal() {
@@ -1922,22 +2014,23 @@ function renderMoneyView() {
   const cur = state.displayCurrency;
   const fxRate = normalizeRate(state.fx?.cnyToJpy);
   const sum = computeMoneySummary(state.expenses, state.budgets, state.moneyMonthOffset, cur, fxRate);
+  const accSum = computeAccountsSummary(state.accounts, state.expenses, cur, fxRate);
   const frag = document.createDocumentFragment();
 
-  const notice = snapshotNotice(['expenses', 'budgets']);
+  const notice = snapshotNotice(['expenses', 'budgets', 'accounts']);
   if (notice) {
     const wrap = el('section', 'card');
     wrap.appendChild(notice);
     frag.appendChild(wrap);
   }
 
-  // === Card 1: Quick Expense & Income Log + CNY/JPY Switch + FX Rate ===
-  const logCard = el('section', 'card');
-  const head = el('div', 'card-head');
-  const titleBox = el('div');
-  titleBox.append(
-    el('h2', 'card-title', '随手记账'),
-    el('p', 'card-sub', `记账即锁定当日汇率 · ${sum.info.label}`),
+  // === Card 1: Account Balances + Currency Switch + Live FX ===
+  const accCard = el('section', 'card');
+  const accHead = el('div', 'card-head');
+  const accTitleBox = el('div');
+  accTitleBox.append(
+    el('h2', 'card-title', '账户余额'),
+    el('p', 'card-sub', accSum.items.length ? `${accSum.items.length} 个账户 · 点任意项校准余额` : '添加微信、银行卡、PayPay 等余额'),
   );
   const topRight = el('div', 'money-top-right');
   const fxBtn = el('button', 'fx-pill', `1¥≈${fxRate}円 ↻`);
@@ -1952,8 +2045,67 @@ function renderMoneyView() {
     b.addEventListener('click', () => store.setDisplayCurrency(c));
     curSeg.appendChild(b);
   }
-  topRight.append(fxBtn, curSeg);
-  head.append(titleBox, topRight);
+  const addAccBtn = el('button', 'btn sm', '+ 账户');
+  addAccBtn.type = 'button';
+  addAccBtn.addEventListener('click', () => openAccountSheet(null));
+  topRight.append(fxBtn, curSeg, addAccBtn);
+  accHead.append(accTitleBox, topRight);
+  accCard.appendChild(accHead);
+
+  if (!accSum.items.length) {
+    accCard.appendChild(el('p', 'empty-msg', '还没有设置账户余额，点右上角「+ 账户」添加。'));
+  } else {
+    const hero = el('div', 'acc-hero');
+    hero.append(
+      el('div', 'acc-total-val', fmtAmt(accSum.totalAccounts, cur)),
+      el('div', 'acc-total-sub', `总余额 ≈ ${fmtAmtCode(accSum.totalAccountsOther, accSum.otherCur)}`),
+    );
+    accCard.appendChild(hero);
+
+    if (accSum.hasPostCheckActivity) {
+      const sign = accSum.netSinceCheck > 0 ? '+' : '-';
+      accCard.appendChild(
+        el(
+          'div',
+          'acc-est-pill',
+          `校准后流水 ${sign}${fmtAmt(Math.abs(accSum.netSinceCheck), cur)} · 估算当前可用 ${fmtAmt(accSum.estimatedBalance, cur)}`,
+        ),
+      );
+    }
+
+    const accList = el('div', 'acc-list');
+    for (const acc of accSum.items) {
+      const row = el('button', 'acc-row');
+      row.type = 'button';
+      const left = el('div', 'acc-row-left');
+      left.append(el('span', 'acc-row-emo', acc.emoji || '💳'));
+      const info = el('div', 'acc-row-info');
+      info.append(
+        el('div', 'acc-row-name', acc.name),
+        el('div', 'acc-row-time', acc.updatedAt ? `更新于 ${ago(acc.updatedAt)}` : '待校准'),
+      );
+      left.appendChild(info);
+
+      const right = el('div', 'acc-row-right');
+      right.append(
+        el('div', 'acc-row-bal', fmtAmtCode(acc.balance, acc.currency)),
+        el('div', 'acc-row-conv', acc.currency === cur ? `≈ ${fmtAmtCode(acc.otherValue, acc.otherCur)}` : `≈ ${fmtAmtCode(acc.displayValue, cur)}`),
+      );
+      row.append(left, right);
+      row.addEventListener('click', () => openAccountSheet(acc));
+      accList.appendChild(row);
+    }
+    accCard.appendChild(accList);
+  }
+  frag.appendChild(accCard);
+
+  // === Card 2: Quick Expense & Income Log ===
+  const logCard = el('section', 'card');
+  const head = el('div', 'card-head');
+  head.append(
+    el('h2', 'card-title', '随手记账'),
+    el('span', 'card-sub', `本地秒记 · 记账即锁当日汇率`),
+  );
   logCard.appendChild(head);
 
   // Shorthand Input Form
@@ -2074,9 +2226,10 @@ function renderMoneyView() {
   const statIn = el('div', 'money-stat-box');
   statIn.append(el('div', 'money-stat-lbl', `${sum.info.label}收入`), el('div', 'money-stat-val in', fmtAmt(sum.monthIn, cur)));
   const statBal = el('div', 'money-stat-box');
+  const netSign = sum.monthNet > 0 ? '+' : sum.monthNet < 0 ? '-' : '';
   statBal.append(
-    el('div', 'money-stat-lbl', '累计结余'),
-    el('div', `money-stat-val${sum.totalBalance < 0 ? ' bad' : ''}`, fmtAmt(sum.totalBalance, cur)),
+    el('div', 'money-stat-lbl', `${sum.info.label}净额`),
+    el('div', `money-stat-val${sum.monthNet > 0 ? ' in' : sum.monthNet < 0 ? ' bad' : ''}`, `${netSign}${fmtAmt(Math.abs(sum.monthNet), cur)}`),
   );
   strip.append(statOut, statIn, statBal);
   bdgCard.appendChild(strip);
@@ -2809,6 +2962,70 @@ document.addEventListener('keydown', (ev) => {
   if (!goalSheet.hidden) closeGoalSheet();
   if (!expenseSheet.hidden) closeExpenseSheet();
   if (!budgetSheet.hidden) closeBudgetSheet();
+  if (!accountSheet.hidden) closeAccountSheet();
+});
+
+syncErrBanner.addEventListener('click', () => {
+  store.refresh({ onToast: showToast });
+});
+
+// Account Balance Sheet listeners
+accSheetClose.addEventListener('click', closeAccountSheet);
+accountBackdrop.addEventListener('click', closeAccountSheet);
+accCurJpy.addEventListener('click', () => {
+  accSheetCur = 'JPY';
+  syncAccountSheetUI();
+});
+accCurCny.addEventListener('click', () => {
+  accSheetCur = 'CNY';
+  syncAccountSheetUI();
+});
+accBalance.addEventListener('input', syncAccountSheetUI);
+
+const applyAccDelta = (sign) => {
+  const delta = Number(accDeltaInput.value);
+  if (!Number.isFinite(delta) || delta <= 0) {
+    showToast('请先填写要加减的金额', 'bad');
+    accDeltaInput.focus();
+    return;
+  }
+  const curVal = Number(accBalance.value) || 0;
+  const next = curVal + sign * delta;
+  accBalance.value = String(accSheetCur === 'JPY' ? Math.round(next) : Math.round(next * 100) / 100);
+  accDeltaInput.value = '';
+  syncAccountSheetUI();
+};
+accDeltaSub.addEventListener('click', () => applyAccDelta(-1));
+accDeltaAdd.addEventListener('click', () => applyAccDelta(1));
+
+accountForm.addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const name = accName.value.trim();
+  const bal = Number(accBalance.value);
+  if (!name || !Number.isFinite(bal)) {
+    showToast('请填写账户名称和有效余额', 'bad');
+    return;
+  }
+  const ok = store.saveAccount(
+    {
+      id: editingAccount ? editingAccount.id : '',
+      name,
+      emoji: accEmoji.value.trim() || '💳',
+      balance: bal,
+      currency: accSheetCur,
+    },
+    { onToast: showToast },
+  );
+  if (ok) closeAccountSheet();
+});
+
+accDeleteBtn.addEventListener('click', () => {
+  const target = editingAccount;
+  if (!target) return;
+  armDeleteButton(accDeleteBtn, () => {
+    const ok = store.removeAccount(target, { onToast: showToast });
+    if (ok) closeAccountSheet();
+  });
 });
 
 // Expense Bottom Sheet listeners
@@ -3157,5 +3374,28 @@ if (
 store.subscribe(renderAll);
 renderAll();
 if (!state.isDemo) {
-  store.refresh({ onToast: showToast });
+  store.refresh({ silent: true });
+}
+window.addEventListener('online', () => {
+  if (!state.isDemo) {
+    store.ensureFreshFx();
+    store.flushSyncQueue();
+  }
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && !state.isDemo) {
+    store.ensureFreshFx();
+    store.flushSyncQueue();
+    const age = state.lastSyncedAt ? Date.now() - Date.parse(state.lastSyncedAt) : Infinity;
+    if (!Number.isFinite(age) || age > 180000) {
+      store.refresh({ silent: true });
+    }
+  }
+});
+if (typeof setInterval === 'function') {
+  setInterval(() => {
+    if (!state.isDemo && document.visibilityState === 'visible' && state.pendingSyncCount > 0) {
+      store.flushSyncQueue();
+    }
+  }, 60000);
 }

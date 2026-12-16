@@ -368,6 +368,15 @@ export function createMockSnapshot(now = new Date()) {
     { id: 'demo_b_joy', category: '娱乐', amount: 15000, currency: 'JPY' },
   ];
 
+  const accUpdated = isoAt(d0, 8, 30);
+  const accounts = [
+    { id: 'acc_wechat', name: '微信', emoji: '💬', balance: 773.47, currency: 'CNY', updatedAt: accUpdated },
+    { id: 'acc_citic', name: '中信银行卡', emoji: '🏦', balance: 171.12, currency: 'CNY', updatedAt: accUpdated },
+    { id: 'acc_paypay', name: 'PayPay', emoji: '🅿️', balance: 10396, currency: 'JPY', updatedAt: accUpdated },
+    { id: 'acc_jpy_cash', name: '日元现金', emoji: '💴', balance: 16000, currency: 'JPY', updatedAt: accUpdated },
+    { id: 'acc_manaca', name: 'Manaca Card', emoji: '🚃', balance: 9718, currency: 'JPY', updatedAt: accUpdated },
+  ];
+
   return {
     ok: true,
     time_days,
@@ -380,6 +389,7 @@ export function createMockSnapshot(now = new Date()) {
     todos,
     expenses,
     budgets,
+    accounts,
     fx: { cnyToJpy: fxRate, updatedAt: formatLocalIso(now), source: 'demo' },
     serverTime: formatLocalIso(now),
   };

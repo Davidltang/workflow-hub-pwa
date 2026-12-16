@@ -1,6 +1,7 @@
 import {
   clearConfig,
   createCalendarEvent,
+  deleteAccount,
   deleteActivity,
   deleteBudget,
   deleteCalendarEvent,
@@ -23,6 +24,7 @@ import {
   toggleTodo,
   updateCalendarEvent,
   updateTime,
+  upsertAccount,
   upsertActivity,
   upsertBudget,
   upsertExpense,
@@ -40,6 +42,7 @@ const DEMO_KEY = 'wfh_demo_state_v2';
 const CAL_VIEW_KEY = 'wfh_cal_view_v1';
 const CURRENCY_KEY = 'wfh_currency_v1';
 const LIVE_CACHE_KEY = 'wfh_live_cache_v1';
+const SYNC_QUEUE_KEY = 'wfh_sync_queue_v1';
 
 function loadCurrencyPref() {
   try {
@@ -74,11 +77,37 @@ function loadLiveCache() {
       todos: Array.isArray(p.todos) ? p.todos : [],
       expenses: Array.isArray(p.expenses) ? p.expenses : [],
       budgets: Array.isArray(p.budgets) ? p.budgets : [],
+      accounts: Array.isArray(p.accounts) ? p.accounts : [],
       fx: p.fx && typeof p.fx === 'object' ? p.fx : { cnyToJpy: DEFAULT_FX_RATE, updatedAt: '', source: '' },
       serverTime: String(p.serverTime || ''),
+      calApiEvents: Array.isArray(p.calApiEvents) ? p.calApiEvents : null,
+      calApiFrom: String(p.calApiFrom || ''),
+      calApiTo: String(p.calApiTo || ''),
+      calApiCalendar: String(p.calApiCalendar || ''),
+      lastSyncedAt: String(p.lastSyncedAt || ''),
     };
   } catch {
     return null;
+  }
+}
+
+function loadSyncQueue() {
+  try {
+    const raw = localStorage.getItem(SYNC_QUEUE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveSyncQueue(queue) {
+  try {
+    if (!queue.length) localStorage.removeItem(SYNC_QUEUE_KEY);
+    else localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(queue));
+  } catch {
+    // ignore
   }
 }
 
@@ -158,6 +187,7 @@ function loadDemoSnapshot() {
           todos: Array.isArray(parsed.todos) ? parsed.todos : [],
           expenses: Array.isArray(parsed.expenses) ? parsed.expenses : [],
           budgets: Array.isArray(parsed.budgets) ? parsed.budgets : [],
+          accounts: Array.isArray(parsed.accounts) ? parsed.accounts : [],
           fx: parsed.fx && typeof parsed.fx === 'object' ? parsed.fx : { cnyToJpy: DEFAULT_FX_RATE, updatedAt: '', source: 'demo' },
           serverTime: String(parsed.serverTime || ''),
         };
@@ -178,6 +208,7 @@ function loadDemoSnapshot() {
     todos: fresh.todos,
     expenses: fresh.expenses || [],
     budgets: fresh.budgets || [],
+    accounts: fresh.accounts || [],
     fx: fresh.fx || { cnyToJpy: DEFAULT_FX_RATE, updatedAt: '', source: 'demo' },
     serverTime: fresh.serverTime,
   };
@@ -197,6 +228,7 @@ function persistDemoIfNeeded(state) {
       todos: state.todos,
       expenses: state.expenses,
       budgets: state.budgets,
+      accounts: state.accounts,
       fx: state.fx,
       serverTime: state.serverTime,
     }));
@@ -209,6 +241,7 @@ export function createStore() {
   const config = loadConfig();
   const demo = !isConfigured(config);
   const liveCached = !demo ? loadLiveCache() : null;
+  const syncQueue = demo ? [] : loadSyncQueue();
   const initial = demo
     ? loadDemoSnapshot()
     : (liveCached || {
@@ -222,11 +255,29 @@ export function createStore() {
         todos: [],
         expenses: [],
         budgets: [],
+        accounts: [],
         fx: { cnyToJpy: DEFAULT_FX_RATE, updatedAt: '', source: '' },
         serverTime: '',
+        calApiEvents: null,
+        calApiFrom: '',
+        calApiTo: '',
+        calApiCalendar: '',
+        lastSyncedAt: '',
       });
 
   setCustomActivities(initial.customActivities);
+
+  const initialCalApi = !demo && Array.isArray(initial.calApiEvents)
+    ? {
+        status: 'ok',
+        loading: false,
+        error: '',
+        from: initial.calApiFrom || '',
+        to: initial.calApiTo || '',
+        events: initial.calApiEvents,
+        calendar: initial.calApiCalendar || '',
+      }
+    : emptyCalApi();
 
   const state = {
     config,
@@ -256,13 +307,16 @@ export function createStore() {
     todos: initial.todos,
     expenses: initial.expenses,
     budgets: initial.budgets,
+    accounts: initial.accounts || [],
     fx: initial.fx,
     serverTime: initial.serverTime,
+    lastSyncedAt: initial.lastSyncedAt || '',
+    pendingSyncCount: syncQueue.length,
     snapshotMissing: [],
     calendarError: '',
-    calApi: emptyCalApi(), // Google Calendar via Calendar.gs (?action=calendar)
+    calApi: initialCalApi, // Google Calendar via Calendar.gs (?action=calendar)
     syncing: false,
-    syncError: '',
+    syncError: syncQueue.length && syncQueue[0]?.lastError ? syncQueue[0].lastError : '',
     activeSheetActivity: '',
     activeSheetNote: '',
     editingEntry: null,
@@ -284,12 +338,23 @@ export function createStore() {
         todos: state.todos,
         expenses: state.expenses,
         budgets: state.budgets,
+        accounts: state.accounts,
         fx: state.fx,
         serverTime: state.serverTime,
+        calApiEvents: state.calApi.status === 'ok' ? state.calApi.events : null,
+        calApiFrom: state.calApi.from || '',
+        calApiTo: state.calApi.to || '',
+        calApiCalendar: state.calApi.calendar || '',
+        lastSyncedAt: state.lastSyncedAt || '',
       }));
     } catch {
       // ignore
     }
+  };
+
+  const persistAll = () => {
+    persistDemoIfNeeded(state);
+    persistLiveCache();
   };
 
   const listeners = new Set();
@@ -313,6 +378,7 @@ export function createStore() {
     state.todos = snap.todos || [];
     state.expenses = snap.expenses || [];
     state.budgets = snap.budgets || [];
+    state.accounts = snap.accounts || [];
     if (snap.fx && snap.fx.source !== 'fallback' && Number(snap.fx.cnyToJpy) > 5) {
       state.fx = snap.fx;
     }
@@ -322,25 +388,233 @@ export function createStore() {
   };
 
   let fxPending = null;
-  const ensureFreshFx = async () => {
+  const fxNeedsRefreshNow = () => {
     const curFx = state.fx;
     const ageMs = curFx?.updatedAt ? Date.now() - Date.parse(curFx.updatedAt) : Infinity;
-    const needsRefresh = !curFx || curFx.source === 'fallback' || !curFx.updatedAt || !Number.isFinite(ageMs) || ageMs > 6 * 3600000;
-    if (!needsRefresh || typeof fetch !== 'function') return curFx;
+    return !curFx || curFx.source === 'fallback' || !curFx.updatedAt || !Number.isFinite(ageMs) || ageMs > 6 * 3600000;
+  };
+
+  const ensureFreshFx = async (force = false) => {
+    if (typeof fetch !== 'function') return state.fx;
+    if (!force && !fxNeedsRefreshNow()) return state.fx;
     if (fxPending) return fxPending;
     fxPending = fetchPublicFxRate()
       .then((fx) => {
         if (fx && Number(fx.cnyToJpy) > 5) {
           state.fx = fx;
-          persistDemoIfNeeded(state);
-          persistLiveCache();
+          persistAll();
           notify();
         }
         return fx;
       })
-      .catch(() => curFx)
+      .catch(() => state.fx)
       .finally(() => { fxPending = null; });
     return fxPending;
+  };
+
+  // ---------- Persistent Local-First Sync Queue ----------
+  let bgToastHandler = null;
+  let flushPromise = null;
+  let retryTimer = 0;
+
+  const reconcileTempId = (list, tempId, savedObj) => {
+    if (!tempId || !savedObj || !savedObj.id || String(tempId) === String(savedObj.id)) return list;
+    const sid = String(savedObj.id);
+    for (const q of syncQueue) {
+      if (q?.args && String(q.args.id || '') === String(tempId)) {
+        q.args.id = sid;
+      }
+      if (q?.args?.event && String(q.args.event.id || '') === String(tempId)) {
+        q.args.event.id = sid;
+      }
+    }
+    return list.map((item) => (String(item.id || '') === String(tempId) ? { ...item, ...savedObj } : item));
+  };
+
+  const executeQueueJob = async (job) => {
+    const a = job.args || {};
+    switch (job.op) {
+      case 'log_time':
+        return logTime(state.config, a.entry);
+      case 'update_time':
+        return updateTime(state.config, a.orig, a.next);
+      case 'delete_time':
+        return deleteTime(state.config, a.entry);
+      case 'upsert_goal': {
+        const res = await upsertGoal(state.config, a.goal);
+        if (res.goal) state.goals = reconcileTempId(state.goals, a.goal.id, res.goal);
+        return res;
+      }
+      case 'delete_goal':
+        return deleteGoal(state.config, a.goal);
+      case 'upsert_activity': {
+        const res = await upsertActivity(state.config, a.act);
+        if (res.activity) {
+          state.customActivities = reconcileTempId(state.customActivities, a.act.id, res.activity);
+          setCustomActivities(state.customActivities);
+        }
+        return res;
+      }
+      case 'delete_activity':
+        return deleteActivity(state.config, a.act);
+      case 'upsert_routine': {
+        const res = await upsertRoutine(state.config, a.rt);
+        if (res.routine) state.routines = reconcileTempId(state.routines, a.rt.id, res.routine);
+        return res;
+      }
+      case 'toggle_routine':
+        return toggleRoutine(state.config, a.id, a.doneDate);
+      case 'delete_routine':
+        return deleteRoutine(state.config, a.id);
+      case 'upsert_todo': {
+        const res = await upsertTodo(state.config, a.todo, Boolean(a.addCalendarReminder));
+        if (res.todo) state.todos = reconcileTempId(state.todos, a.todo.id, res.todo);
+        if (res.calendarWarning && bgToastHandler) bgToastHandler(res.calendarWarning, 'bad');
+        return res;
+      }
+      case 'toggle_todo':
+        return toggleTodo(state.config, a.id, a.done);
+      case 'delete_todo':
+        return deleteTodo(state.config, a.id);
+      case 'upsert_expense': {
+        const expPayload = { ...a.expense };
+        if (job.meta?.fxNeedsRefresh) {
+          const freshFx = await ensureFreshFx(true);
+          if (freshFx && freshFx.source !== 'fallback' && Number(freshFx.cnyToJpy) > 5) {
+            const newRate = Math.round(Number(freshFx.cnyToJpy) * 10000) / 10000;
+            expPayload.rateCnyToJpy = newRate;
+            expPayload.forceRate = true;
+            state.expenses = state.expenses.map((e) => (
+              String(e.id || '') === String(expPayload.id)
+                ? {
+                    ...e,
+                    rateCnyToJpy: newRate,
+                    amountJpy: e.currency === 'JPY' ? e.amount : convertCurrency(e.amount, 'CNY', 'JPY', newRate),
+                    amountCny: e.currency === 'CNY' ? e.amount : convertCurrency(e.amount, 'JPY', 'CNY', newRate),
+                  }
+                : e
+            ));
+          }
+        }
+        const res = await upsertExpense(state.config, expPayload);
+        if (res.expense) state.expenses = reconcileTempId(state.expenses, expPayload.id, res.expense);
+        return res;
+      }
+      case 'delete_expense':
+        return deleteExpense(state.config, a.id);
+      case 'upsert_budget': {
+        const res = await upsertBudget(state.config, a.budget);
+        if (res.budget) state.budgets = reconcileTempId(state.budgets, a.budget.id, res.budget);
+        return res;
+      }
+      case 'delete_budget':
+        return deleteBudget(state.config, a.budget);
+      case 'upsert_account': {
+        const res = await upsertAccount(state.config, a.account);
+        if (res.account) state.accounts = reconcileTempId(state.accounts, a.account.id, res.account);
+        return res;
+      }
+      case 'delete_account':
+        return deleteAccount(state.config, a.account);
+      case 'create_event': {
+        const res = await createCalendarEvent(state.config, a.payload);
+        if (res.event && state.calApi.status === 'ok') {
+          state.calApi = {
+            ...state.calApi,
+            events: reconcileTempId(state.calApi.events, a.tempId, res.event),
+          };
+        }
+        return res;
+      }
+      case 'update_event': {
+        const res = await updateCalendarEvent(state.config, a.payload);
+        if (res.event && state.calApi.status === 'ok') {
+          state.calApi = {
+            ...state.calApi,
+            events: state.calApi.events.map((e) => (String(e.id) === String(res.event.id) ? res.event : e)),
+          };
+        }
+        return res;
+      }
+      case 'delete_event':
+        return deleteCalendarEvent(state.config, a.id);
+      default:
+        return { ok: true };
+    }
+  };
+
+  const flushSyncQueue = async () => {
+    if (state.isDemo || !isConfigured(state.config) || !syncQueue.length) {
+      state.pendingSyncCount = syncQueue.length;
+      return true;
+    }
+    if (flushPromise) return flushPromise;
+
+    clearTimeout(retryTimer);
+    flushPromise = (async () => {
+      state.syncing = true;
+      state.syncError = '';
+      notify();
+
+      while (syncQueue.length > 0) {
+        const job = syncQueue[0];
+        try {
+          await executeQueueJob(job);
+          syncQueue.shift();
+          saveSyncQueue(syncQueue);
+          state.pendingSyncCount = syncQueue.length;
+          state.syncError = '';
+          persistLiveCache();
+          notify();
+        } catch (err) {
+          job.attempts = (job.attempts || 0) + 1;
+          job.lastError = err?.message || '同步失败';
+          saveSyncQueue(syncQueue);
+          state.syncing = false;
+          state.pendingSyncCount = syncQueue.length;
+          state.syncError = `有 ${syncQueue.length} 项待同步（${job.lastError}）`;
+          notify();
+          const backoffMs = Math.min(40000, 5000 * Math.pow(2, Math.min(3, job.attempts - 1)));
+          if (typeof setTimeout === 'function') {
+            clearTimeout(retryTimer);
+            retryTimer = setTimeout(() => { flushSyncQueue(); }, backoffMs);
+          }
+          return false;
+        }
+      }
+
+      state.syncing = false;
+      state.syncError = '';
+      state.pendingSyncCount = 0;
+      state.lastSyncedAt = new Date().toISOString();
+      persistLiveCache();
+      notify();
+      return true;
+    })().finally(() => {
+      flushPromise = null;
+    });
+
+    return flushPromise;
+  };
+
+  const enqueueSync = (op, args, meta = {}, onToast = null) => {
+    if (onToast) bgToastHandler = onToast;
+    if (state.isDemo) return;
+    syncQueue.push({
+      qid: `q_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      op,
+      args,
+      meta,
+      createdAt: Date.now(),
+      attempts: 0,
+      lastError: '',
+    });
+    saveSyncQueue(syncQueue);
+    state.pendingSyncCount = syncQueue.length;
+    state.syncError = '';
+    persistLiveCache();
+    notify();
+    flushSyncQueue();
   };
 
   let calReqSeq = 0;
@@ -362,17 +636,28 @@ export function createStore() {
     try {
       const r = await fetchCalendar(state.config, from, to);
       if (reqId !== calReqSeq) return;
-      if (!r.supported) state.calApi = { ...emptyCalApi(), status: 'missing' };
-      else if (!r.ok) state.calApi = { ...emptyCalApi(), status: 'error', error: r.error };
-      else state.calApi = { ...emptyCalApi(), status: 'ok', from, to, events: r.events, calendar: r.calendar };
+      const hasPendingCal = syncQueue.some((j) => j.op === 'create_event' || j.op === 'update_event' || j.op === 'delete_event');
+      if (!r.supported) {
+        state.calApi = { ...emptyCalApi(), status: 'missing' };
+      } else if (!r.ok) {
+        state.calApi = { ...emptyCalApi(), status: 'error', error: r.error };
+      } else if (!hasPendingCal) {
+        state.calApi = { ...emptyCalApi(), status: 'ok', from, to, events: r.events, calendar: r.calendar };
+        persistLiveCache();
+      } else {
+        state.calApi = { ...state.calApi, loading: false };
+      }
     } catch (err) {
       if (reqId !== calReqSeq) return;
-      state.calApi = { ...state.calApi, loading: false, status: 'error', error: err.message || '读取 Google 日历失败' };
+      if (state.calApi.status === 'ok') {
+        state.calApi = { ...state.calApi, loading: false };
+      } else {
+        state.calApi = { ...state.calApi, loading: false, status: 'error', error: err.message || '读取 Google 日历失败' };
+      }
     }
     notify();
   };
 
-  // Events that "+ 日程" edits: the local demo list, or the Google Calendar list.
   const getEventList = () => (state.isDemo ? state.calendarEvents : state.calApi.events);
   const setEventList = (list) => {
     if (state.isDemo) state.calendarEvents = list;
@@ -383,6 +668,8 @@ export function createStore() {
   return {
     state,
     loadCalendar,
+    flushSyncQueue,
+    ensureFreshFx,
     subscribe(fn) {
       listeners.add(fn);
       return () => listeners.delete(fn);
@@ -420,16 +707,17 @@ export function createStore() {
       notify();
       loadCalendar();
     },
-    async saveCalendarEvent(input, { onToast } = {}) {
+    saveCalendarEvent(input, { onToast } = {}) {
       if (!canWriteCalendar()) {
-        if (onToast) onToast('需要先在 Apps Script 安装日历接口（Calendar.gs）', 'bad');
+        if (onToast) onToast('需要先完成 Google 日历连接', 'bad');
         return false;
       }
       const isNew = !input.id;
+      const tempId = input.id || `usr_${Date.now()}`;
+      const local = { ...buildRawEvent(input), id: tempId };
       const prev = getEventList().slice();
-      const local = { ...buildRawEvent(input), id: input.id || `usr_${Date.now()}` };
       setEventList(isNew ? prev.concat(local) : prev.map((e) => (String(e.id) === String(input.id) ? local : e)));
-      persistDemoIfNeeded(state);
+      persistAll();
       notify();
 
       if (state.isDemo) {
@@ -447,42 +735,22 @@ export function createStore() {
         location: local.location,
         description: local.description,
       };
-      try {
-        const res = await (isNew ? createCalendarEvent : updateCalendarEvent)(state.config, payload);
-        const saved = res.event || local;
-        // The list may have been reloaded while saving: drop the temp/old copy, then add the saved one.
-        setEventList(getEventList().filter((e) => e !== local && String(e.id) !== String(saved.id)).concat(saved));
-        notify();
-        if (onToast) onToast(isNew ? `已添加到 Google 日历：${local.title}` : `已更新：${local.title}`, 'ok');
-        return true;
-      } catch (err) {
-        setEventList(prev);
-        notify();
-        if (onToast) onToast(`保存日程失败：${err.message}`, 'bad');
-        return false;
-      }
+      enqueueSync(isNew ? 'create_event' : 'update_event', { payload, tempId }, {}, onToast);
+      if (onToast) onToast(isNew ? `已记录日程：${local.title}` : `已更新：${local.title}`, 'ok');
+      return true;
     },
-    async removeCalendarEvent(id, { onToast } = {}) {
+    removeCalendarEvent(id, { onToast } = {}) {
       if (!canWriteCalendar()) return false;
       const prev = getEventList().slice();
       setEventList(prev.filter((e) => String(e.id) !== String(id)));
-      persistDemoIfNeeded(state);
+      persistAll();
       notify();
 
-      if (state.isDemo) {
-        if (onToast) onToast('已删除日程', 'ok');
-        return true;
+      if (!state.isDemo) {
+        enqueueSync('delete_event', { id }, {}, onToast);
       }
-      try {
-        await deleteCalendarEvent(state.config, id);
-        if (onToast) onToast('已从 Google 日历删除', 'ok');
-        return true;
-      } catch (err) {
-        setEventList(prev);
-        notify();
-        if (onToast) onToast(`删除日程失败：${err.message}`, 'bad');
-        return false;
-      }
+      if (onToast) onToast('已删除日程', 'ok');
+      return true;
     },
     setTodoFilter(filter) {
       state.todoFilter = filter;
@@ -596,13 +864,15 @@ export function createStore() {
         todos: fresh.todos,
         expenses: fresh.expenses || [],
         budgets: fresh.budgets || [],
+        accounts: fresh.accounts || [],
         fx: fresh.fx,
         serverTime: fresh.serverTime,
       });
       persistDemoIfNeeded(state);
       notify();
     },
-    async refresh({ onToast } = {}) {
+    async refresh({ silent = false, onToast } = {}) {
+      if (onToast) bgToastHandler = onToast;
       if (state.isDemo) {
         const fresh = createMockSnapshot();
         state.sessions = fresh.ai_sessions;
@@ -614,9 +884,18 @@ export function createStore() {
         state.serverTime = fresh.serverTime;
         persistDemoIfNeeded(state);
         notify();
-        if (onToast) onToast('演示数据已刷新', 'ok');
+        if (!silent && onToast) onToast('演示数据已刷新', 'ok');
         return true;
       }
+
+      if (syncQueue.length > 0) {
+        const drained = await flushSyncQueue();
+        if (!drained || syncQueue.length > 0) {
+          if (!silent && onToast) onToast(state.syncError || '仍有本地改动待同步', 'bad');
+          return false;
+        }
+      }
+
       state.syncing = true;
       state.syncError = '';
       notify();
@@ -624,18 +903,21 @@ export function createStore() {
       ensureFreshFx();
       try {
         const snap = await fetchSnapshot(state.config);
-        applySnapshot(snap);
+        if (syncQueue.length === 0) {
+          applySnapshot(snap);
+          state.lastSyncedAt = new Date().toISOString();
+          persistLiveCache();
+        }
         state.syncing = false;
-        persistLiveCache();
         notify();
-        if (onToast) onToast(`已同步 · ${snap.entries.length} 条记录`, 'ok');
+        if (!silent && onToast) onToast(`已同步 · ${snap.entries.length} 条记录`, 'ok');
         await calPromise;
         return true;
       } catch (err) {
         state.syncing = false;
         state.syncError = err.message || '同步失败';
         notify();
-        if (onToast) onToast(state.syncError, 'bad');
+        if (!silent && onToast) onToast(state.syncError, 'bad');
         await calPromise;
         return false;
       }
@@ -644,6 +926,9 @@ export function createStore() {
       const saved = saveConfig(nextCfg);
       state.config = saved;
       state.calApi = emptyCalApi();
+      syncQueue.length = 0;
+      saveSyncQueue(syncQueue);
+      state.pendingSyncCount = 0;
       if (!isConfigured(saved)) {
         state.isDemo = true;
         applySnapshot(loadDemoSnapshot());
@@ -657,7 +942,10 @@ export function createStore() {
       state.config = clearConfig();
       state.isDemo = true;
       state.syncError = '';
+      state.pendingSyncCount = 0;
       state.calApi = emptyCalApi();
+      syncQueue.length = 0;
+      saveSyncQueue(syncQueue);
       try {
         localStorage.removeItem(LIVE_CACHE_KEY);
       } catch {
@@ -666,7 +954,7 @@ export function createStore() {
       applySnapshot(loadDemoSnapshot());
       notify();
     },
-    async addTimeEntries(items, { onToast } = {}) {
+    addTimeEntries(items, { onToast } = {}) {
       if (!items.length) return false;
       const nowMs = Date.now();
       const added = items.map((item, idx) => {
@@ -688,30 +976,16 @@ export function createStore() {
 
       state.entries = added.concat(state.entries);
       sortEntries();
-      persistDemoIfNeeded(state);
+      persistAll();
       notify();
 
-      if (state.isDemo) return true;
-
-      try {
-        for (const entry of added) {
-          const res = await logTime(state.config, entry);
-          if (res.timestamp) entry.timestamp = res.timestamp;
-          if (res.date) entry.date = res.date;
-        }
-        sortEntries();
-        notify();
-        return true;
-      } catch (err) {
-        const addedSet = new Set(added);
-        state.entries = state.entries.filter((e) => !addedSet.has(e));
-        notify();
-        if (onToast) onToast(`保存失败：${err.message}`, 'bad');
-        return false;
+      if (!state.isDemo) {
+        for (const entry of added) enqueueSync('log_time', { entry }, {}, onToast);
       }
+      return true;
     },
-    async updateTimeEntry(entry, nextValues, { onToast } = {}) {
-      const origSnapshot = { ...entry };
+    updateTimeEntry(entry, nextValues, { onToast } = {}) {
+      const orig = { ...entry };
       const nextDate = nextValues.date || entry.date;
       const nextTime = nextValues.time || hm(entry.timestamp) || '12:00';
       const nextTs = combineDateAndTimeIso(nextDate, nextTime);
@@ -722,65 +996,44 @@ export function createStore() {
       entry.minutes = Math.round(Number(nextValues.minutes));
       entry.note = String(nextValues.note || '').trim();
       sortEntries();
-      persistDemoIfNeeded(state);
+      persistAll();
       notify();
 
-      if (state.isDemo) {
-        if (onToast) onToast(`已更新 ${entry.activity}`, 'ok');
-        return true;
+      if (!state.isDemo) {
+        enqueueSync(
+          'update_time',
+          {
+            orig,
+            next: {
+              activity: entry.activity,
+              minutes: entry.minutes,
+              date: entry.date,
+              time: nextTime,
+              timestamp: entry.timestamp,
+              note: entry.note,
+            },
+          },
+          {},
+          onToast,
+        );
       }
-
-      try {
-        const res = await updateTime(state.config, origSnapshot, {
-          activity: entry.activity,
-          minutes: entry.minutes,
-          date: entry.date,
-          time: nextTime,
-          timestamp: entry.timestamp,
-          note: entry.note,
-        });
-        if (res.entry) {
-          entry.date = res.entry.date || entry.date;
-          entry.timestamp = res.entry.timestamp || entry.timestamp;
-        }
-        sortEntries();
-        notify();
-        if (onToast) onToast(`已更新 ${entry.activity}`, 'ok');
-        return true;
-      } catch (err) {
-        Object.assign(entry, origSnapshot);
-        sortEntries();
-        notify();
-        if (onToast) onToast(`更新失败：${err.message}`, 'bad');
-        return false;
-      }
+      if (onToast) onToast(`已更新 ${entry.activity}`, 'ok');
+      return true;
     },
-    async removeTimeEntry(entry, { onToast } = {}) {
+    removeTimeEntry(entry, { onToast } = {}) {
       const idx = state.entries.indexOf(entry);
       if (idx < 0) return false;
       state.entries.splice(idx, 1);
-      persistDemoIfNeeded(state);
+      persistAll();
       notify();
 
-      if (state.isDemo) {
-        if (onToast) onToast(`已删除 ${entry.activity}`, 'ok');
-        return true;
+      if (!state.isDemo) {
+        enqueueSync('delete_time', { entry: { ...entry } }, {}, onToast);
       }
-
-      try {
-        await deleteTime(state.config, entry);
-        if (onToast) onToast(`已删除 ${entry.activity}`, 'ok');
-        return true;
-      } catch (err) {
-        state.entries.splice(idx, 0, entry);
-        sortEntries();
-        notify();
-        if (onToast) onToast(`删除失败：${err.message}`, 'bad');
-        return false;
-      }
+      if (onToast) onToast(`已删除 ${entry.activity}`, 'ok');
+      return true;
     },
-    async saveGoal(goalInput, { onToast } = {}) {
-      const prevGoals = state.goals.map((g) => ({ ...g }));
+    saveGoal(goalInput, { onToast } = {}) {
       const period = goalInput.period === 'week' ? 'week' : 'day';
       const kind = goalInput.kind === 'max' ? 'max' : 'min';
       const actLower = String(goalInput.activity || '').trim().toLowerCase();
@@ -808,53 +1061,29 @@ export function createStore() {
       } else {
         state.goals = state.goals.concat(nextGoal);
       }
-      persistDemoIfNeeded(state);
+      persistAll();
       notify();
 
-      const doneMsg = isEdit ? `已更新目标：${nextGoal.activity}` : `已添加目标：${nextGoal.activity}`;
-      if (state.isDemo) {
-        if (onToast) onToast(doneMsg, 'ok');
-        return true;
+      if (!state.isDemo) {
+        enqueueSync('upsert_goal', { goal: nextGoal }, {}, onToast);
       }
-
-      try {
-        const res = await upsertGoal(state.config, nextGoal);
-        if (res.goal && res.goal.id) nextGoal.id = res.goal.id;
-        notify();
-        if (onToast) onToast(doneMsg, 'ok');
-        return true;
-      } catch (err) {
-        state.goals = prevGoals;
-        notify();
-        if (onToast) onToast(`保存目标失败：${err.message}`, 'bad');
-        return false;
-      }
+      if (onToast) onToast(isEdit ? `已更新目标：${nextGoal.activity}` : `已添加目标：${nextGoal.activity}`, 'ok');
+      return true;
     },
-    async removeGoal(goal, { onToast } = {}) {
+    removeGoal(goal, { onToast } = {}) {
       const idx = state.goals.indexOf(goal);
       if (idx < 0) return false;
       state.goals.splice(idx, 1);
-      persistDemoIfNeeded(state);
+      persistAll();
       notify();
 
-      if (state.isDemo) {
-        if (onToast) onToast(`已删除目标：${goal.activity}`, 'ok');
-        return true;
+      if (!state.isDemo) {
+        enqueueSync('delete_goal', { goal: { ...goal } }, {}, onToast);
       }
-
-      try {
-        await deleteGoal(state.config, goal);
-        if (onToast) onToast(`已删除目标：${goal.activity}`, 'ok');
-        return true;
-      } catch (err) {
-        state.goals.splice(idx, 0, goal);
-        notify();
-        if (onToast) onToast(`删除目标失败：${err.message}`, 'bad');
-        return false;
-      }
+      if (onToast) onToast(`已删除目标：${goal.activity}`, 'ok');
+      return true;
     },
-    async saveCustomActivity(actInput, { onToast } = {}) {
-      const prev = state.customActivities.map((a) => ({ ...a }));
+    saveCustomActivity(actInput, { onToast } = {}) {
       const nextAct = {
         id: actInput.id || `act_${Date.now()}`,
         name: String(actInput.name || '').trim(),
@@ -872,54 +1101,28 @@ export function createStore() {
       else state.customActivities = state.customActivities.concat(nextAct);
 
       setCustomActivities(state.customActivities);
-      persistDemoIfNeeded(state);
+      persistAll();
       notify();
 
-      if (state.isDemo) {
-        if (onToast) onToast(`已保存活动：${nextAct.name}`, 'ok');
-        return true;
+      if (!state.isDemo) {
+        enqueueSync('upsert_activity', { act: nextAct }, {}, onToast);
       }
-
-      try {
-        const res = await upsertActivity(state.config, nextAct);
-        if (res.activity && res.activity.id) nextAct.id = res.activity.id;
-        setCustomActivities(state.customActivities);
-        notify();
-        if (onToast) onToast(`已保存活动：${nextAct.name}`, 'ok');
-        return true;
-      } catch (err) {
-        state.customActivities = prev;
-        setCustomActivities(prev);
-        notify();
-        if (onToast) onToast(`保存活动失败：${err.message}`, 'bad');
-        return false;
-      }
+      if (onToast) onToast(`已保存活动：${nextAct.name}`, 'ok');
+      return true;
     },
-    async removeCustomActivity(act, { onToast } = {}) {
-      const prev = state.customActivities.slice();
+    removeCustomActivity(act, { onToast } = {}) {
       state.customActivities = state.customActivities.filter((a) => a !== act && a.id !== act.id);
       setCustomActivities(state.customActivities);
-      persistDemoIfNeeded(state);
+      persistAll();
       notify();
 
-      if (state.isDemo) {
-        if (onToast) onToast(`已删除活动：${act.name}`, 'ok');
-        return true;
+      if (!state.isDemo) {
+        enqueueSync('delete_activity', { act: { ...act } }, {}, onToast);
       }
-
-      try {
-        await deleteActivity(state.config, act);
-        if (onToast) onToast(`已删除活动：${act.name}`, 'ok');
-        return true;
-      } catch (err) {
-        state.customActivities = prev;
-        setCustomActivities(prev);
-        notify();
-        if (onToast) onToast(`删除活动失败：${err.message}`, 'bad');
-        return false;
-      }
+      if (onToast) onToast(`已删除活动：${act.name}`, 'ok');
+      return true;
     },
-    async saveRoutine(rtInput, { onToast } = {}) {
+    saveRoutine(rtInput, { onToast } = {}) {
       const rt = {
         id: rtInput.id || `rt_${Date.now()}`,
         title: String(rtInput.title || '').trim(),
@@ -927,73 +1130,42 @@ export function createStore() {
         defaultMinutes: Math.max(1, Math.round(Number(rtInput.defaultMinutes || 15))),
         lastDoneDate: rtInput.lastDoneDate || '',
       };
-      const prev = state.routines.slice();
       state.routines = state.routines.concat(rt);
-      persistDemoIfNeeded(state);
+      persistAll();
       notify();
 
-      if (state.isDemo) {
-        if (onToast) onToast(`已添加 Routine：${rt.title}`, 'ok');
-        return true;
+      if (!state.isDemo) {
+        enqueueSync('upsert_routine', { rt }, {}, onToast);
       }
-
-      try {
-        const res = await upsertRoutine(state.config, rt);
-        if (res.routine && res.routine.id) rt.id = res.routine.id;
-        notify();
-        if (onToast) onToast(`已添加 Routine：${rt.title}`, 'ok');
-        return true;
-      } catch (err) {
-        state.routines = prev;
-        notify();
-        if (onToast) onToast(`添加失败：${err.message}`, 'bad');
-        return false;
-      }
+      if (onToast) onToast(`已添加 Routine：${rt.title}`, 'ok');
+      return true;
     },
-    async toggleRoutineDone(rt, { onToast } = {}) {
+    toggleRoutineDone(rt, { onToast } = {}) {
       const todayStr = ymd(new Date());
-      const prevDate = rt.lastDoneDate;
-      const nextDate = prevDate === todayStr ? '' : todayStr;
+      const nextDate = rt.lastDoneDate === todayStr ? '' : todayStr;
       rt.lastDoneDate = nextDate;
-      persistDemoIfNeeded(state);
+      persistAll();
       notify();
 
-      if (state.isDemo) return nextDate === todayStr;
-
-      try {
-        await toggleRoutine(state.config, rt.id, nextDate);
-        return nextDate === todayStr;
-      } catch (err) {
-        rt.lastDoneDate = prevDate;
-        notify();
-        if (onToast) onToast(`更新 Routine 失败：${err.message}`, 'bad');
-        return false;
+      if (!state.isDemo) {
+        enqueueSync('toggle_routine', { id: rt.id, doneDate: nextDate }, {}, onToast);
       }
+      return nextDate === todayStr;
     },
-    async removeRoutine(rt, { onToast } = {}) {
+    removeRoutine(rt, { onToast } = {}) {
       const idx = state.routines.indexOf(rt);
       if (idx < 0) return false;
       state.routines.splice(idx, 1);
-      persistDemoIfNeeded(state);
+      persistAll();
       notify();
 
-      if (state.isDemo) {
-        if (onToast) onToast('已删除 Routine', 'ok');
-        return true;
+      if (!state.isDemo) {
+        enqueueSync('delete_routine', { id: rt.id }, {}, onToast);
       }
-
-      try {
-        await deleteRoutine(state.config, rt.id);
-        if (onToast) onToast('已删除 Routine', 'ok');
-        return true;
-      } catch (err) {
-        state.routines.splice(idx, 0, rt);
-        notify();
-        if (onToast) onToast(`删除失败：${err.message}`, 'bad');
-        return false;
-      }
+      if (onToast) onToast('已删除 Routine', 'ok');
+      return true;
     },
-    async saveTodo(todoInput, addCalendarReminder = false, { onToast } = {}) {
+    saveTodo(todoInput, addCalendarReminder = false, { onToast } = {}) {
       const todo = {
         id: todoInput.id || `td_${Date.now()}`,
         title: String(todoInput.title || '').trim(),
@@ -1004,78 +1176,47 @@ export function createStore() {
         calendarEventId: addCalendarReminder && state.isDemo ? `demo_cal_${Date.now()}` : '',
         createdAt: formatLocalIso(new Date()),
       };
-      const prev = state.todos.slice();
       state.todos = [todo].concat(state.todos);
-      persistDemoIfNeeded(state);
+      persistAll();
       notify();
 
-      if (state.isDemo) {
-        if (onToast) {
-          onToast(
-            addCalendarReminder ? '已添加待办（演示模式：未写入真实日历）' : '已添加待办',
-            'ok',
-          );
-        }
-        return true;
+      if (!state.isDemo) {
+        enqueueSync('upsert_todo', { todo, addCalendarReminder: Boolean(addCalendarReminder) }, {}, onToast);
       }
-
-      try {
-        const res = await upsertTodo(state.config, todo, addCalendarReminder);
-        if (res.todo) Object.assign(todo, res.todo);
-        notify();
-        if (res.calendarWarning) {
-          if (onToast) onToast(res.calendarWarning, 'bad');
-        } else if (onToast) {
-          onToast(todo.calendarEventId ? '已添加待办并推送到 Google 日历提醒' : '已添加待办', 'ok');
-        }
-        return true;
-      } catch (err) {
-        state.todos = prev;
-        notify();
-        if (onToast) onToast(`添加待办失败：${err.message}`, 'bad');
-        return false;
+      if (onToast) {
+        onToast(
+          addCalendarReminder && state.isDemo
+            ? '已添加待办（演示模式：未写入真实日历）'
+            : addCalendarReminder
+              ? '已添加待办 · 后台推送日历提醒'
+              : '已添加待办',
+          'ok',
+        );
       }
+      return true;
     },
-    async toggleTodoDone(todo, { onToast } = {}) {
-      const prev = todo.done;
-      todo.done = !prev;
-      persistDemoIfNeeded(state);
+    toggleTodoDone(todo, { onToast } = {}) {
+      todo.done = !todo.done;
+      persistAll();
       notify();
 
-      if (state.isDemo) return todo.done;
-
-      try {
-        await toggleTodo(state.config, todo.id, todo.done);
-        return todo.done;
-      } catch (err) {
-        todo.done = prev;
-        notify();
-        if (onToast) onToast(`更新待办失败：${err.message}`, 'bad');
-        return prev;
+      if (!state.isDemo) {
+        enqueueSync('toggle_todo', { id: todo.id, done: todo.done }, {}, onToast);
       }
+      return todo.done;
     },
-    async removeTodo(todo, { onToast } = {}) {
+    removeTodo(todo, { onToast } = {}) {
       const idx = state.todos.indexOf(todo);
       if (idx < 0) return false;
       state.todos.splice(idx, 1);
-      persistDemoIfNeeded(state);
+      persistAll();
       notify();
 
-      if (state.isDemo) {
-        if (onToast) onToast('已删除待办', 'ok');
-        return true;
+      if (!state.isDemo) {
+        enqueueSync('delete_todo', { id: todo.id }, {}, onToast);
       }
-
-      try {
-        await deleteTodo(state.config, todo.id);
-        if (onToast) onToast('已删除待办', 'ok');
-        return true;
-      } catch (err) {
-        state.todos.splice(idx, 0, todo);
-        notify();
-        if (onToast) onToast(`删除失败：${err.message}`, 'bad');
-        return false;
-      }
+      if (onToast) onToast('已删除待办', 'ok');
+      return true;
     },
     async importClaudeEntries(parsedEntries, parsedGoals = [], { onToast } = {}) {
       const makeKey = (e) => {
@@ -1138,8 +1279,7 @@ export function createStore() {
           : await fetchFxRate(state.config, { force: true });
         if (fx && Number(fx.cnyToJpy) > 5) {
           state.fx = fx;
-          persistDemoIfNeeded(state);
-          persistLiveCache();
+          persistAll();
           notify();
           if (onToast) onToast(`实时汇率已更新：1 CNY = ${fx.cnyToJpy} JPY`, 'ok');
         }
@@ -1149,13 +1289,12 @@ export function createStore() {
         return null;
       }
     },
-    async saveExpense(input, { onToast } = {}) {
+    saveExpense(input, { onToast } = {}) {
       const rawAmt = Number(input.amount);
       if (!Number.isFinite(rawAmt) || rawAmt <= 0) return false;
       const flow = input.flow === 'in' ? 'in' : 'out';
       const currency = String(input.currency || 'JPY').toUpperCase() === 'CNY' ? 'CNY' : 'JPY';
       const amount = currency === 'JPY' ? Math.round(rawAmt) : Math.round(rawAmt * 100) / 100;
-      const prevList = state.expenses.map((e) => ({ ...e }));
       const idx = input.id ? state.expenses.findIndex((e) => String(e.id || '') === String(input.id)) : -1;
       const isEdit = idx >= 0;
       const existing = isEdit ? state.expenses[idx] : null;
@@ -1187,63 +1326,36 @@ export function createStore() {
       state.expenses = isEdit
         ? state.expenses.map((e, i) => (i === idx ? nextExp : e))
         : [nextExp].concat(state.expenses);
-      persistDemoIfNeeded(state);
-      persistLiveCache();
+      persistAll();
       notify();
 
-      if (state.isDemo) {
-        if (onToast) onToast(isEdit ? '已更新账目' : `已记一笔：${nextExp.category}`, 'ok');
-        return true;
+      if (!state.isDemo) {
+        const fxAgeMs = state.fx?.updatedAt ? Date.now() - Date.parse(state.fx.updatedAt) : Infinity;
+        const fxStale = !isEdit && (!state.fx?.updatedAt || state.fx.source === 'fallback' || !Number.isFinite(fxAgeMs) || fxAgeMs > 3600000);
+        enqueueSync('upsert_expense', { expense: nextExp }, { fxNeedsRefresh: fxStale }, onToast);
       }
-
-      try {
-        const res = await upsertExpense(state.config, nextExp);
-        if (res.expense) {
-          state.expenses = state.expenses.map((e) => (e === nextExp || String(e.id) === String(nextExp.id) ? res.expense : e));
-          persistLiveCache();
-          notify();
-        }
-        if (onToast) onToast(isEdit ? '已更新账目' : `已记一笔：${nextExp.category}`, 'ok');
-        return true;
-      } catch (err) {
-        state.expenses = prevList;
-        persistLiveCache();
-        notify();
-        if (onToast) onToast(`记账失败：${err.message}`, 'bad');
-        return false;
-      }
+      if (onToast) onToast(isEdit ? '已更新账目' : `已记一笔：${nextExp.category}`, 'ok');
+      return true;
     },
-    async removeExpense(exp, { onToast } = {}) {
+    removeExpense(exp, { onToast } = {}) {
       const idx = state.expenses.indexOf(exp);
       if (idx < 0) return false;
       state.expenses.splice(idx, 1);
-      persistDemoIfNeeded(state);
-      persistLiveCache();
+      persistAll();
       notify();
 
-      if (state.isDemo) {
-        if (onToast) onToast('已删除这笔记录', 'ok');
-        return true;
+      if (!state.isDemo) {
+        enqueueSync('delete_expense', { id: exp.id }, {}, onToast);
       }
-      try {
-        await deleteExpense(state.config, exp.id);
-        if (onToast) onToast('已删除这笔记录', 'ok');
-        return true;
-      } catch (err) {
-        state.expenses.splice(idx, 0, exp);
-        persistLiveCache();
-        notify();
-        if (onToast) onToast(`删除失败：${err.message}`, 'bad');
-        return false;
-      }
+      if (onToast) onToast('已删除这笔记录', 'ok');
+      return true;
     },
-    async saveBudget(input, { onToast } = {}) {
+    saveBudget(input, { onToast } = {}) {
       const category = String(input.category || '').trim();
       const rawAmt = Number(input.amount);
       if (!category || !Number.isFinite(rawAmt) || rawAmt <= 0) return false;
       const currency = String(input.currency || 'JPY').toUpperCase() === 'CNY' ? 'CNY' : 'JPY';
       const amount = currency === 'JPY' ? Math.round(rawAmt) : Math.round(rawAmt * 100) / 100;
-      const prev = state.budgets.map((b) => ({ ...b }));
       const idx = state.budgets.findIndex(
         (b) => (input.id && String(b.id) === String(input.id)) || String(b.category).toLowerCase() === category.toLowerCase(),
       );
@@ -1257,52 +1369,70 @@ export function createStore() {
       state.budgets = isEdit
         ? state.budgets.map((b, i) => (i === idx ? nextBudget : b))
         : state.budgets.concat(nextBudget);
-      persistDemoIfNeeded(state);
-      persistLiveCache();
+      persistAll();
       notify();
 
-      if (state.isDemo) {
-        if (onToast) onToast(`已保存预算：${category === 'total' ? '总预算' : category}`, 'ok');
-        return true;
+      if (!state.isDemo) {
+        enqueueSync('upsert_budget', { budget: nextBudget }, {}, onToast);
       }
-      try {
-        const res = await upsertBudget(state.config, nextBudget);
-        if (res.budget && res.budget.id) nextBudget.id = res.budget.id;
-        persistLiveCache();
-        notify();
-        if (onToast) onToast(`已保存预算：${category === 'total' ? '总预算' : category}`, 'ok');
-        return true;
-      } catch (err) {
-        state.budgets = prev;
-        persistLiveCache();
-        notify();
-        if (onToast) onToast(`保存预算失败：${err.message}`, 'bad');
-        return false;
-      }
+      if (onToast) onToast(`已保存预算：${category === 'total' ? '总预算' : category}`, 'ok');
+      return true;
     },
-    async removeBudget(budget, { onToast } = {}) {
+    removeBudget(budget, { onToast } = {}) {
       const idx = state.budgets.indexOf(budget);
       if (idx < 0) return false;
       state.budgets.splice(idx, 1);
-      persistDemoIfNeeded(state);
-      persistLiveCache();
+      persistAll();
       notify();
 
-      if (state.isDemo) {
-        if (onToast) onToast('已删除预算', 'ok');
-        return true;
+      if (!state.isDemo) {
+        enqueueSync('delete_budget', { budget: { ...budget } }, {}, onToast);
       }
-      try {
-        await deleteBudget(state.config, budget);
-        if (onToast) onToast('已删除预算', 'ok');
-        return true;
-      } catch (err) {
-        state.budgets.splice(idx, 0, budget);
-        persistLiveCache();
-        notify();
-        if (onToast) onToast(`删除预算失败：${err.message}`, 'bad');
-        return false;
+      if (onToast) onToast('已删除预算', 'ok');
+      return true;
+    },
+    saveAccount(input, { onToast } = {}) {
+      const name = String(input.name || '').trim();
+      const rawBal = Number(input.balance);
+      if (!name || !Number.isFinite(rawBal)) return false;
+      const currency = String(input.currency || 'JPY').toUpperCase() === 'CNY' ? 'CNY' : 'JPY';
+      const balance = currency === 'JPY' ? Math.round(rawBal) : Math.round(rawBal * 100) / 100;
+      const idx = state.accounts.findIndex(
+        (a) => (input.id && String(a.id) === String(input.id)) || String(a.name).toLowerCase() === name.toLowerCase(),
+      );
+      const isEdit = idx >= 0;
+      const nextAcc = {
+        id: input.id || (isEdit && state.accounts[idx].id) || `acc_${Date.now()}`,
+        name,
+        emoji: String(input.emoji || (isEdit && state.accounts[idx].emoji) || '💳').trim(),
+        balance,
+        currency,
+        updatedAt: formatLocalIso(new Date()),
+      };
+      state.accounts = isEdit
+        ? state.accounts.map((a, i) => (i === idx ? nextAcc : a))
+        : state.accounts.concat(nextAcc);
+      persistAll();
+      notify();
+
+      if (!state.isDemo) {
+        enqueueSync('upsert_account', { account: nextAcc }, {}, onToast);
       }
+      if (onToast) onToast(`已更新余额：${nextAcc.name}`, 'ok');
+      return true;
+    },
+    removeAccount(acc, { onToast } = {}) {
+      const idx = state.accounts.indexOf(acc);
+      if (idx < 0) return false;
+      state.accounts.splice(idx, 1);
+      persistAll();
+      notify();
+
+      if (!state.isDemo) {
+        enqueueSync('delete_account', { account: { ...acc } }, {}, onToast);
+      }
+      if (onToast) onToast(`已删除账户：${acc.name}`, 'ok');
+      return true;
     },
   };
 }

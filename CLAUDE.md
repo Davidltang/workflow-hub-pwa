@@ -14,7 +14,7 @@ Zero-build architecture using native ES Modules, CSS custom properties, and pure
 
 ## File Map
 
-- `index.html`: App shell, iOS `apple-mobile-web-app-capable` tags, 5-Tab bottom bar (`记录`, `日程`, `工作台`, `记账`, `统计`), bottom sheets (`#duration-sheet`, `#edit-entry-sheet`, `#goal-sheet`, `#expense-sheet`, `#budget-sheet`, `#event-sheet` detail with edit/delete, `#evform-sheet` new/edit calendar event), and modals (`#activity-modal`, `#settings-modal`).
+- `index.html`: App shell, iOS `apple-mobile-web-app-capable` tags, 5-Tab bottom bar (`记录`, `日程`, `工作台`, `记账`, `统计`), bottom sheets (`#duration-sheet`, `#edit-entry-sheet`, `#goal-sheet`, `#expense-sheet`, `#budget-sheet`, `#account-sheet`, `#event-sheet` detail with edit/delete, `#evform-sheet` new/edit calendar event), and modals (`#activity-modal`, `#settings-modal`).
 - `styles.css`: Mobile-first styling with Starry Night (`#13152c`) and Warm Paper (`#f6f1e7`) themes, `env(safe-area-inset-*)` padding, horizontal swipe category rails, embedded scrollable recent entries, 0–24h time-grid calendar (`.cal-*`), and 30-day heatmap grid.
 - `manifest.json` & `icons/`: Standalone PWA manifest and crisp PNG/SVG icons.
 - `sw.js`: Network-first same-origin Service Worker (`CACHE_NAME = 'wfh-pwa-vN'`; read the current value from `sw.js`). **Bump `CACHE_NAME` whenever frontend files change** so iPhone home-screen PWAs pick up updates promptly.
@@ -24,9 +24,9 @@ Zero-build architecture using native ES Modules, CSS custom properties, and pure
 - `js/api.js`: `localStorage` config persistence, `fetchSnapshot`, `fetchCalendar` (`?action=calendar`), Apps Script `POST` wrappers (incl. `create_event` / `update_event` / `delete_event`), and `parseClaudeExportJson`.
 - `js/stats.js`: Category-sorted `computeTimeSplit`, `computeTimeTotal`, `computeGoalProgress` (streaks), `computePeriodAnalytics` (`this_week` / `last_week` / `last_30d`), `computeTimeTrend` (`category` / `activity`), `computeActivityHeatmap` (30 days), `computeUsageSummary`, and `groupSessions`.
 - `js/calendar.js`: Calendar event normalization (accepts ISO/UTC/offset/zone-less/Google-API `{dateTime,date}` shapes, converted to the phone's local time), 3-day/week day ranges, overlap layout, event → activity mapping (`eventActivity`: an `Activity: <name>` line in the description, else the earliest title keyword from `TITLE_KEYWORDS` or an activity name/alias, else gray `Other`; bars, chips and the legend use that activity's color), `activityLegend`, and the time-grid renderer `renderTimeGrid` (`onEventTap`, `onSlotTap` → new event at the tapped half hour).
-- `js/money.js`: CNY ↔ JPY live & locked-FX accounting, 6 expense categories (`餐饮`, `交通`, `购物`, `娱乐`, `房租`, `其他`) + `收入`, shorthand parser `parseExpenseQuickText`, monthly budget/balance computation `computeMoneySummary`, and SVG donut/daily bar charts.
+- `js/money.js`: CNY ↔ JPY live & locked-FX accounting, 6 expense categories (`餐饮`, `交通`, `购物`, `娱乐`, `房租`, `其他`) + `收入`, shorthand parser `parseExpenseQuickText`, monthly budget/balance computation `computeMoneySummary`, `computeAccountsSummary`, and SVG donut/daily bar charts.
 - `js/charts.js`: Pure SVG renderers (`renderDonut`, `renderCategoryBar`, `renderTimeTrend`, `renderHeatmap`, `renderUsageChart`) with touch-friendly tooltips and `-webkit-user-select: none`.
-- `js/state.js`: Optimistic UI store with `localStorage` live cache (`wfh_live_cache_v1`) for instant startup and rollback on API errors.
+- `js/state.js`: Local-first instant store backed by `localStorage` (`wfh_live_cache_v1`) and a persistent background sync queue (`wfh_sync_queue_v1`) with exponential retry, ID reconciliation, and FX reconciliation on queued expenses.
 - `js/app.js`: View renderers (swipeable day/week donut date navigation and swipe/long-press goal editing in `记录`; `日程` = time-grid calendar + agenda list + Todo + daily Routine; `工作台`; `记账` = CNY/JPY quick log, budgets, balance & charts; `统计`), per-tab error boundary, modals, pull-to-refresh, theme switcher, and event wiring.
 
 ## Path & Deployment Rules
@@ -47,11 +47,11 @@ Zero-build architecture using native ES Modules, CSS custom properties, and pure
 7. **Backend changes**: `backend/` is not in the repository. If a request needs a new Apps Script action, Sheet tab or column, say so first, then paste the required `Code.gs` changes in chat for the user to apply on `script.google.com`. Never commit backend code.
 8. **Report back** after every push: what changed, the commit hash, the new `CACHE_NAME`, and a reminder to reopen the home-screen PWA after about 30 seconds.
 
-## Live Backend API Contract (Google Apps Script, Version 4)
+## Live Backend API Contract (Google Apps Script, Version 5)
 
 - **CORS rule**: All `POST` requests MUST use `Content-Type: text/plain;charset=utf-8` with a JSON-stringified body (never `application/json`, which triggers an unsupported `OPTIONS` preflight on Apps Script) and `redirect: 'follow'`.
 - **GET `?action=snapshot&token=...&skipGoogleCal=1`**:
-  - Returns `{ ok: true, time_days, time_goals, time_activities, ai_sessions, ai_usage, calendar_events, routines, todos, expenses, budgets, fx, serverTime }`.
+  - Returns `{ ok: true, time_days, time_goals, time_activities, ai_sessions, ai_usage, calendar_events, routines, todos, expenses, budgets, accounts, fx, serverTime }`.
 - **GET `?action=fx_rate&token=...&force=1`**:
   - Returns `{ ok: true, fx: { cnyToJpy, updatedAt, source } }`.
 - **POST actions** (all include `token` in JSON body):
@@ -63,7 +63,7 @@ Zero-build architecture using native ES Modules, CSS custom properties, and pure
   - `upsert_activity` / `delete_activity`
   - `upsert_routine` / `toggle_routine` / `delete_routine`
   - `upsert_todo` (`addCalendarReminder: true` creates a Google Calendar event with popup reminders) / `toggle_todo` / `delete_todo`
-  - `upsert_expense` / `delete_expense` / `upsert_budget` / `delete_budget`
+  - `upsert_expense` / `delete_expense` / `upsert_budget` / `delete_budget` / `upsert_account` / `delete_account`
   - `sync_agents`: `{ rows, usage, snapshotAt }`
 - **Google Calendar (`Calendar.gs`, a separate file in the Apps Script project, hooked by one line at the top of `doGet` / `doPost`; not in this repo)**:
   - GET `?action=calendar&token=...&from=YYYY-MM-DD&to=YYYY-MM-DD` → `{ ok, source: 'calendar_gs', calendar, timeZone, events: [{ id, title, start, end, allDay, cal: 'Google', location, description, recurring }] }`. Timed `start`/`end` are UTC ISO; all-day ones are `YYYY-MM-DD` with an exclusive end.

@@ -51,6 +51,11 @@
         <span>本地示例数据 · 点此配置 Google Sheet 连接</span>
         <span aria-hidden="true">›</span>
       </button>
+      <button type="button" class="sync-err-banner" id="sync-err-banner" hidden>
+        <span class="sync-err-pill">同步失败</span>
+        <span id="sync-err-text">点此重试</span>
+        <span aria-hidden="true">↻</span>
+      </button>
     </header>
 
     <!-- Scrollable Main Content -->
@@ -298,6 +303,46 @@
       <div class="modal-actions" id="bdg-actions">
         <button type="button" class="btn danger-outline" id="bdg-delete-btn" hidden>清除预算</button>
         <button type="submit" class="btn primary" id="bdg-save-btn">保存预算</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Add / Edit Account Balance Bottom Sheet -->
+  <div class="sheet-backdrop" id="account-backdrop" hidden></div>
+  <div class="bottom-sheet" id="account-sheet" role="dialog" aria-modal="true" aria-labelledby="acc-sheet-title" hidden>
+    <div class="sheet-handle"></div>
+    <div class="sheet-head">
+      <h2 class="sheet-title" id="acc-sheet-title">账户余额</h2>
+      <button type="button" class="icon-btn sm" id="acc-sheet-close" aria-label="关闭">✕</button>
+    </div>
+    <form class="modal-body" id="account-form" autocomplete="off">
+      <div>
+        <label class="field-label" for="acc-name">账户名称</label>
+        <input type="text" id="acc-name" class="field-input" maxlength="32" placeholder="如：微信、中信银行卡、PayPay" required>
+      </div>
+      <div>
+        <label class="field-label">图标</label>
+        <div class="emoji-row">
+          <input type="text" id="acc-emoji" class="field-input emoji-input" maxlength="4" value="💳" aria-label="账户图标">
+          <div class="emoji-grid" id="acc-emoji-row"></div>
+        </div>
+      </div>
+      <div class="exp-amt-row">
+        <input type="number" id="acc-balance" class="field-input num exp-amt-input" step="any" inputmode="decimal" placeholder="当前余额" required>
+        <div class="seg-ctrl" aria-label="账户币种">
+          <button type="button" class="seg-btn active" id="acc-cur-jpy">JPY</button>
+          <button type="button" class="seg-btn" id="acc-cur-cny">CNY</button>
+        </div>
+      </div>
+      <p class="hint-note" id="acc-conv-hint"></p>
+      <div class="acc-delta-row">
+        <input type="number" id="acc-delta-input" class="field-input num" min="0" step="any" inputmode="decimal" placeholder="快速加减金额（可选）">
+        <button type="button" class="btn sm" id="acc-delta-sub">− 扣</button>
+        <button type="button" class="btn sm" id="acc-delta-add">+ 加</button>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn danger-outline" id="acc-delete-btn" hidden>删除账户</button>
+        <button type="submit" class="btn primary" id="acc-save-btn">保存余额</button>
       </div>
     </form>
   </div>

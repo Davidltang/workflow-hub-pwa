@@ -174,8 +174,44 @@ html, body {
 }
 
 .conn-dot.ok { background: var(--ok); }
+.conn-dot.pending { background: var(--accent); }
 .conn-dot.demo { background: var(--warn); }
 .conn-dot.err { background: var(--bad); }
+
+.sync-err-banner {
+  margin-top: 8px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--bad) 45%, var(--line));
+  background: color-mix(in srgb, var(--bad) 12%, var(--card));
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.sync-err-banner span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sync-err-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bad) 22%, transparent);
+  color: var(--bad);
+  flex: none;
+}
 
 .demo-banner {
   margin-top: 8px;
@@ -2224,6 +2260,122 @@ html, body {
   padding: 3px 10px;
   white-space: nowrap;
   cursor: pointer;
+}
+
+/* Accounts Hero & List */
+.acc-hero {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.acc-total-val {
+  font-family: var(--font-serif);
+  font-size: 24px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
+.acc-total-sub {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.acc-est-pill {
+  margin-top: 6px;
+  padding: 5px 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
+  font-size: 12px;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.acc-list {
+  display: flex;
+  flex-direction: column;
+  margin-top: 8px;
+}
+
+.acc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 2px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.acc-row:last-child { border-bottom: 0; }
+
+.acc-row-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: 1;
+}
+
+.acc-row-emo {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  display: grid;
+  place-items: center;
+  font-size: 15px;
+  flex: none;
+}
+
+.acc-row-info { min-width: 0; flex: 1; }
+.acc-row-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.acc-row-time {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.acc-row-right {
+  text-align: right;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.acc-row-bal {
+  font-size: 13.5px;
+  font-weight: 700;
+}
+.acc-row-conv {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.acc-delta-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 6px;
+  align-items: center;
 }
 
 /* Money Tab: CNY / JPY Accounting & Budgets */
