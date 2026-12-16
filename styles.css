@@ -2681,3 +2681,216 @@ html, body {
   .goal-form-row { grid-template-columns: 1fr 1fr; }
   .insight-grid { grid-template-columns: 1fr 1fr; }
 }
+
+/* Header Layout Edit Button & Card Ordering */
+.icon-btn.active {
+  background: color-mix(in srgb, var(--accent) 18%, var(--card));
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.layout-edit-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: var(--radius);
+  border: 1px dashed var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--card));
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.layout-edit-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.card.is-reordering {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+
+.card-order-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+
+.card-order-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.card-order-btns {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.card-order-btns .btn.sm:disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+/* Remaining Income Progress Bar */
+.money-income-bar-wrap {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.income-bar-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+
+.income-bar-lbl {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.income-bar-val {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.income-bar-val.ok { color: var(--ok); }
+.income-bar-val.bad { color: var(--bad); }
+.income-bar-val.muted { color: var(--muted); font-weight: 500; }
+
+.income-track {
+  height: 8px;
+}
+
+/* Expense Sheet Account Selector & Ledger Badge */
+.exp-account-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.exp-acc-chip {
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.exp-acc-chip.active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, var(--card));
+  font-weight: 700;
+}
+
+.tx-acc-tag {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* AI Quotas Card */
+.quota-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.quota-group {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  padding: 10px;
+}
+
+.quota-group-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+
+.quota-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.quota-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 8px 9px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+
+.quota-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  margin-bottom: 5px;
+}
+
+.quota-lbl {
+  font-weight: 600;
+}
+
+.quota-val {
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.quota-val.warn { color: var(--warn); }
+.quota-val.bad { color: var(--bad); }
+
+.quota-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 5px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.quota-reset {
+  color: var(--accent);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.quota-quick-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}

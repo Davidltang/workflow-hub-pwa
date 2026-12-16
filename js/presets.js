@@ -69,6 +69,7 @@ export const AGENT_COLORS = {
   DeepSeek: '#4D6BFE',
   Gemini: '#8AB4F8',
   Codex: '#10A37F',
+  Anthropic: '#C084FC',
 };
 
 const EXTRA_PALETTE = [
@@ -271,6 +272,21 @@ export function ago(isoStr) {
   if (m < 60) return `${m} 分钟前`;
   if (m < 1440) return `${Math.round(m / 60)} 小时前`;
   return `${Math.round(m / 1440)} 天前`;
+}
+
+export function until(isoStr) {
+  if (!isoStr) return '';
+  const diffMin = Math.round((new Date(isoStr).getTime() - Date.now()) / 60000);
+  if (!Number.isFinite(diffMin)) return '';
+  if (diffMin <= 0) return '已重置';
+  if (diffMin < 60) return `${diffMin}分钟后重置`;
+  if (diffMin < 1440) {
+    const h = Math.floor(diffMin / 60);
+    const m = diffMin % 60;
+    return m > 0 ? `${h}小时${m}分后重置` : `${h}小时后重置`;
+  }
+  const d = Math.floor(diffMin / 1440);
+  return `${d}天后重置`;
 }
 
 export function fmtTokens(n) {

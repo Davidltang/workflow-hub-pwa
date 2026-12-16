@@ -330,7 +330,7 @@ export function createMockSnapshot(now = new Date()) {
   const fxRate = 24.14;
   const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
   const dInMonth = (dayNum) => ymd(new Date(today.getFullYear(), today.getMonth(), Math.min(dayNum, today.getDate())));
-  const mkExp = (id, dayDate, hr, flow, amount, currency, category, note) => {
+  const mkExp = (id, dayDate, hr, flow, amount, currency, category, note, accountId = '', accountName = '') => {
     const amountJpy = currency === 'JPY' ? Math.round(amount) : Math.round(amount * fxRate);
     const amountCny = currency === 'CNY' ? Math.round(amount * 100) / 100 : Math.round((amount / fxRate) * 100) / 100;
     return {
@@ -346,18 +346,20 @@ export function createMockSnapshot(now = new Date()) {
       category,
       note,
       source: 'Demo',
+      accountId,
+      accountName,
     };
   };
 
   const expenses = [
-    mkExp('demo_e1', monthStart, 9, 'in', 180000, 'JPY', '收入', '本月生活费 / 奖学金'),
-    mkExp('demo_e2', monthStart, 10, 'out', 68000, 'JPY', '房租', '月租 + 水电网'),
-    mkExp('demo_e3', d0, 12, 'out', 1150, 'JPY', '餐饮', '学校食堂拉面'),
-    mkExp('demo_e4', d1, 19, 'out', 48, 'CNY', '购物', '淘宝日用品'),
-    mkExp('demo_e5', d2, 16, 'out', 900, 'JPY', '娱乐', 'Maimai 投币'),
-    mkExp('demo_e6', d3, 9, 'out', 640, 'JPY', '交通', '电车通勤往返'),
-    mkExp('demo_e7', d4, 15, 'out', 580, 'JPY', '餐饮', '冰美式 + 三明治'),
-    mkExp('demo_e8', d5, 14, 'out', 120, 'CNY', '其他', '云盘订阅 / 杂项'),
+    mkExp('demo_e1', monthStart, 9, 'in', 180000, 'JPY', '收入', '本月生活费 / 奖学金', 'acc_paypay', 'PayPay'),
+    mkExp('demo_e2', monthStart, 10, 'out', 68000, 'JPY', '房租', '月租 + 水电网', 'acc_paypay', 'PayPay'),
+    mkExp('demo_e3', d0, 12, 'out', 1150, 'JPY', '餐饮', '学校食堂拉面', 'acc_jpy_cash', '日元现金'),
+    mkExp('demo_e4', d1, 19, 'out', 48, 'CNY', '购物', '淘宝日用品', 'acc_wechat', '微信'),
+    mkExp('demo_e5', d2, 16, 'out', 900, 'JPY', '娱乐', 'Maimai 投币', 'acc_jpy_cash', '日元现金'),
+    mkExp('demo_e6', d3, 9, 'out', 640, 'JPY', '交通', '电车通勤往返', 'acc_manaca', 'Manaca Card'),
+    mkExp('demo_e7', d4, 15, 'out', 580, 'JPY', '餐饮', '冰美式 + 三明治', 'acc_paypay', 'PayPay'),
+    mkExp('demo_e8', d5, 14, 'out', 120, 'CNY', '其他', '云盘订阅 / 杂项', 'acc_citic', '中信银行卡'),
   ];
   void dInMonth;
 
@@ -377,6 +379,57 @@ export function createMockSnapshot(now = new Date()) {
     { id: 'acc_manaca', name: 'Manaca Card', emoji: '🚃', balance: 9718, currency: 'JPY', updatedAt: accUpdated },
   ];
 
+  const ai_quota = [
+    {
+      id: 'q_claude_5h',
+      provider: 'Claude',
+      label: '5 小时额度',
+      percentUsed: 24,
+      used: null,
+      limit: null,
+      unit: 'percent',
+      resetsAt: isoOffsetMinutes(185),
+      snapshotAt: snapIso,
+      note: 'Claude Pro · 演示样例',
+    },
+    {
+      id: 'q_claude_week',
+      provider: 'Claude',
+      label: '每周额度（全部模型）',
+      percentUsed: 38,
+      used: null,
+      limit: null,
+      unit: 'percent',
+      resetsAt: isoOffsetMinutes(60 * 54),
+      snapshotAt: snapIso,
+      note: 'Claude Duet 每日同步',
+    },
+    {
+      id: 'q_gemini_agy',
+      provider: 'Gemini',
+      label: 'Antigravity Pro 额度',
+      percentUsed: 32,
+      used: null,
+      limit: null,
+      unit: 'percent',
+      resetsAt: isoOffsetMinutes(210),
+      snapshotAt: snapIso,
+      note: 'Gemini + AI Credits',
+    },
+    {
+      id: 'q_anthropic_api',
+      provider: 'Anthropic',
+      label: 'API 本月花费',
+      percentUsed: 28,
+      used: 14.0,
+      limit: 50.0,
+      unit: 'USD',
+      resetsAt: '',
+      snapshotAt: snapIso,
+      note: 'Console API',
+    },
+  ];
+
   return {
     ok: true,
     time_days,
@@ -384,6 +437,7 @@ export function createMockSnapshot(now = new Date()) {
     time_activities: [],
     ai_sessions,
     ai_usage,
+    ai_quota,
     calendar_events,
     routines,
     todos,

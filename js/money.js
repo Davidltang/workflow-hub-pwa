@@ -133,7 +133,68 @@ export function fmtAmtCode(val, currency = 'JPY') {
   return `${sign}${fmtAmtNum(Math.abs(n), cur)} ${cur}`;
 }
 
-export function parseExpenseQuickText(raw, defaultDate = ymd(new Date()), defaultCurrency = 'JPY') {
+const BUILTIN_ACCOUNT_ALIASES = [
+  { key: '微信', aliases: ['微信', 'wechat', 'wx'] },
+  { key: '中信银行卡', aliases: ['中信银行卡', '中信银行', '中信', 'citic'] },
+  { key: 'paypay', aliases: ['paypay', 'pp'] },
+  { key: '日元现金', aliases: ['日元现金', '现金', 'cash'] },
+  { key: 'manaca card', aliases: ['manaca card', 'manaca', '交通卡'] },
+];
+
+function escapeRegExp(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function accountAliases(acc) {
+  if (!acc || !acc.name) return [];
+  const rawName = String(acc.name).trim();
+  const lowerName = rawName.toLowerCase();
+  const set = new Set([rawName]);
+  const noSpace = rawName.replace(/\s+/g, '');
+  if (noSpace && noSpace !== rawName) set.add(noSpace);
+  for (const row of BUILTIN_ACCOUNT_ALIASES) {
+    if (lowerName === row.key || lowerName.includes(row.key)) {
+      for (const a of row.aliases) set.add(a);
+    }
+  }
+  return [...set].filter(Boolean);
+}
+
+export function matchAccountInText(text, accounts = []) {
+  const src = String(text || '');
+  const accList = Array.isArray(accounts) ? accounts : [];
+  if (!src.trim() || !accList.length) {
+    return { account: null, matchedText: '', rest: src };
+  }
+
+  const candidates = [];
+  for (const acc of accList) {
+    for (const alias of accountAliases(acc)) {
+      candidates.push({ account: acc, alias });
+    }
+  }
+  candidates.sort((a, b) => b.alias.length - a.alias.length);
+
+  for (const cand of candidates) {
+    const isAscii = /^[a-z0-9\s]+$/i.test(cand.alias);
+    const escaped = escapeRegExp(cand.alias);
+    const re = isAscii
+      ? new RegExp(`(^|[^a-z0-9])(${escaped})(?=$|[^a-z0-9])`, 'i')
+      : new RegExp(`(${escaped})`, 'i');
+    const m = src.match(re);
+    if (m) {
+      const matchedText = isAscii ? m[2] : m[1];
+      const idx = m.index + (isAscii ? m[1].length : 0);
+      const rest = `${src.slice(0, idx)} ${src.slice(idx + matchedText.length)}`
+        .replace(/\s+/g, ' ')
+        .trim();
+      return { account: cand.account, matchedText, rest };
+    }
+  }
+  return { account: null, matchedText: '', rest: src };
+}
+
+export function parseExpenseQuickText(raw, defaultDate = ymd(new Date()), defaultCurrency = 'JPY', accounts = []) {
   const text0 = String(raw || '').trim();
   if (!text0) return { ok: false, error: '请输入金额和内容' };
 
@@ -163,22 +224,32 @@ export function parseExpenseQuickText(raw, defaultDate = ymd(new Date()), defaul
   let flow = /^\s*\+/.test(rest) ? 'in' : 'out';
   rest = rest.replace(/^\s*\+\s*/, '');
 
+  // Match explicit account name / shorthand BEFORE currency keyword extraction
+  // so e.g. "拉面 1000 日元现金" matches 日元现金 as the account.
+  const accMatch = matchAccountInText(rest, accounts);
+  const matchedAccount = accMatch.account;
+  rest = accMatch.rest;
+
   const lower = rest.toLowerCase();
   if (flow !== 'in' && INCOME_CATEGORY.aliases.some((kw) => lower.includes(kw))) {
     flow = 'in';
   }
 
+  const hasExplicitJpy = /(jpy|日元|日币|日圆|yen|円)/i.test(rest);
+  const hasExplicitCny = /(cny|rmb|人民币|元|块)/i.test(rest);
   let currency = String(defaultCurrency || 'JPY').toUpperCase() === 'CNY' ? 'CNY' : 'JPY';
-  if (/(jpy|日元|日币|日圆|yen|円)/i.test(rest)) {
+  if (hasExplicitJpy) {
     currency = 'JPY';
-  } else if (/(cny|rmb|人民币|元|块)/i.test(rest)) {
+  } else if (hasExplicitCny) {
     currency = 'CNY';
+  } else if (matchedAccount && matchedAccount.currency) {
+    currency = String(matchedAccount.currency).toUpperCase() === 'CNY' ? 'CNY' : 'JPY';
   }
 
   // Extract amount (supports commas & optional decimal)
   const numMatch = rest.match(/(\d[\d,]*(?:\.\d{1,2})?)/);
   if (!numMatch) {
-    return { ok: false, error: '未识别到金额，如「拉面 1200jpy」或「打车 35cny」' };
+    return { ok: false, error: '未识别到金额，如「拉面 1000 日元现金」或「打车 35cny」' };
   }
   const rawAmt = Number(numMatch[1].replace(/,/g, ''));
   if (!Number.isFinite(rawAmt) || rawAmt <= 0) {
@@ -217,6 +288,8 @@ export function parseExpenseQuickText(raw, defaultDate = ymd(new Date()), defaul
       category,
       note: notePart,
       date,
+      accountId: matchedAccount ? String(matchedAccount.id || '') : '',
+      accountName: matchedAccount ? String(matchedAccount.name || '') : '',
     },
   };
 }
@@ -401,7 +474,7 @@ export function computeAccountsSummary(accounts, expenses, displayCurrency = 'JP
   if (latestUpdatedMs > 0) {
     const latestDateYmd = latestUpdatedAt.slice(0, 10);
     for (const e of Array.isArray(expenses) ? expenses : []) {
-      if (!e || !(Number(e.amount) > 0)) continue;
+      if (!e || !(Number(e.amount) > 0) || e.accountId) continue;
       const eMs = e.timestamp ? Date.parse(e.timestamp) : NaN;
       const isAfter = Number.isFinite(eMs)
         ? eMs > latestUpdatedMs

@@ -55,6 +55,7 @@ import {
   getCategoryMeta,
   hm,
   md,
+  until,
   weekdayShort,
   ymd,
 } from './presets.js';
@@ -78,6 +79,7 @@ const rootEl = document.documentElement;
 const metaThemeColor = document.getElementById('meta-theme-color');
 const headerSubtitle = document.getElementById('header-subtitle');
 const themeIcon = document.getElementById('theme-icon');
+const btnLayout = document.getElementById('btn-layout');
 const btnTheme = document.getElementById('btn-theme');
 const btnRefresh = document.getElementById('btn-refresh');
 const btnSettings = document.getElementById('btn-settings');
@@ -179,6 +181,8 @@ const expCurCny = document.getElementById('exp-cur-cny');
 const expConvHint = document.getElementById('exp-conv-hint');
 const expCatWrap = document.getElementById('exp-cat-wrap');
 const expCatGrid = document.getElementById('exp-cat-grid');
+const expAccountWrap = document.getElementById('exp-account-wrap');
+const expAccountGrid = document.getElementById('exp-account-grid');
 const expDate = document.getElementById('exp-date');
 const expNote = document.getElementById('exp-note');
 const expDeleteBtn = document.getElementById('exp-delete-btn');
@@ -216,6 +220,23 @@ const accDeltaSub = document.getElementById('acc-delta-sub');
 const accDeltaAdd = document.getElementById('acc-delta-add');
 const accDeleteBtn = document.getElementById('acc-delete-btn');
 const accSaveBtn = document.getElementById('acc-save-btn');
+
+// AI Quota Sheet refs
+const quotaBackdrop = document.getElementById('quota-backdrop');
+const quotaSheet = document.getElementById('quota-sheet');
+const quotaSheetTitle = document.getElementById('quota-sheet-title');
+const quotaSheetClose = document.getElementById('quota-sheet-close');
+const quotaForm = document.getElementById('quota-form');
+const quotaProvider = document.getElementById('quota-provider');
+const quotaUnit = document.getElementById('quota-unit');
+const quotaLabel = document.getElementById('quota-label');
+const quotaPct = document.getElementById('quota-pct');
+const quotaResets = document.getElementById('quota-resets');
+const quotaUsed = document.getElementById('quota-used');
+const quotaLimit = document.getElementById('quota-limit');
+const quotaNote = document.getElementById('quota-note');
+const quotaDeleteBtn = document.getElementById('quota-delete-btn');
+const quotaSaveBtn = document.getElementById('quota-save-btn');
 
 // Add / Manage Custom Activity Modal refs
 const actBackdrop = document.getElementById('act-backdrop');
@@ -343,12 +364,66 @@ function renderHeader() {
   headerSubtitle.textContent = `${todayText} · 今日已记 ${dur(todaySum)}${workingCount ? ` · ${workingCount} 个 AI` : ''}${syncText}`;
 
   btnRefresh.classList.toggle('spinning', state.syncing);
+  btnLayout.classList.toggle('active', Boolean(state.layoutEditMode));
   connDot.className = `conn-dot ${
     state.isDemo ? 'demo' : state.syncError ? 'err' : state.pendingSyncCount > 0 ? 'pending' : 'ok'
   }`;
   demoBanner.hidden = !state.isDemo;
   syncErrBanner.hidden = state.isDemo || !state.syncError;
   if (state.syncError) syncErrText.textContent = state.syncError;
+}
+
+function appendOrderedCards(frag, tab, cardDefs) {
+  const defMap = new Map(cardDefs.map((c) => [c.id, c]));
+  const order = store.getCardOrder(tab);
+  const ordered = [];
+  const seen = new Set();
+  for (const id of order) {
+    const def = defMap.get(id);
+    if (def && !seen.has(id)) {
+      seen.add(id);
+      ordered.push(def);
+    }
+  }
+  for (const def of cardDefs) {
+    if (!seen.has(def.id)) ordered.push(def);
+  }
+
+  if (state.layoutEditMode) {
+    const bar = el('div', 'layout-edit-bar');
+    bar.append(el('span', '', '调整当前页卡片顺序'));
+    const actions = el('div', 'layout-edit-actions');
+    const resetBtn = el('button', 'btn sm', '恢复默认');
+    resetBtn.type = 'button';
+    resetBtn.addEventListener('click', () => store.resetCardOrder(tab));
+    const doneBtn = el('button', 'btn sm primary', '完成');
+    doneBtn.type = 'button';
+    doneBtn.addEventListener('click', () => store.toggleLayoutEdit(false));
+    actions.append(resetBtn, doneBtn);
+    bar.appendChild(actions);
+    frag.appendChild(bar);
+  }
+
+  ordered.forEach((def, idx) => {
+    if (state.layoutEditMode) {
+      def.node.classList.add('is-reordering');
+      const ctrlBar = el('div', 'card-order-bar');
+      ctrlBar.appendChild(el('span', 'card-order-label', `#${idx + 1} · ${def.title}`));
+      const btns = el('div', 'card-order-btns');
+      const upBtn = el('button', 'btn sm', '↑ 上移');
+      upBtn.type = 'button';
+      upBtn.disabled = idx === 0;
+      upBtn.addEventListener('click', () => store.moveCard(tab, def.id, -1));
+      const dnBtn = el('button', 'btn sm', '↓ 下移');
+      dnBtn.type = 'button';
+      dnBtn.disabled = idx === ordered.length - 1;
+      dnBtn.addEventListener('click', () => store.moveCard(tab, def.id, 1));
+      btns.append(upBtn, dnBtn);
+      ctrlBar.appendChild(btns);
+      def.node.prepend(ctrlBar);
+    }
+    frag.appendChild(def.node);
+  });
 }
 
 function renderSheet() {
@@ -489,6 +564,7 @@ let editingExpense = null;
 let expSheetFlow = 'out';
 let expSheetCur = 'JPY';
 let expSheetCat = '餐饮';
+let expSheetAccountId = '';
 
 function syncExpenseSheetUI() {
   expFlowOut.classList.toggle('active', expSheetFlow === 'out');
@@ -496,19 +572,29 @@ function syncExpenseSheetUI() {
   expCurJpy.classList.toggle('active', expSheetCur === 'JPY');
   expCurCny.classList.toggle('active', expSheetCur === 'CNY');
   expCatWrap.hidden = expSheetFlow === 'in';
+  expAccountWrap.hidden = !state.accounts || state.accounts.length === 0;
   for (const btn of expCatGrid.querySelectorAll('.money-cat-chip')) {
     btn.classList.toggle('active', btn.dataset.cat === expSheetCat);
+  }
+  for (const btn of expAccountGrid.querySelectorAll('.exp-acc-chip')) {
+    btn.classList.toggle('active', (btn.dataset.accId || '') === (expSheetAccountId || ''));
   }
   const amt = Number(expAmount.value);
   const rate = editingExpense
     ? normalizeRate(editingExpense.rateCnyToJpy || state.fx?.cnyToJpy)
     : normalizeRate(state.fx?.cnyToJpy);
+  const matchedAcc = expSheetAccountId
+    ? state.accounts.find((a) => String(a.id || '') === String(expSheetAccountId))
+    : null;
+  const accNote = matchedAcc
+    ? ` · 将从「${matchedAcc.name}」${expSheetFlow === 'in' ? '增加' : '扣减'}余额`
+    : '';
   if (Number.isFinite(amt) && amt > 0) {
     const other = expSheetCur === 'JPY' ? 'CNY' : 'JPY';
     const conv = convertCurrency(amt, expSheetCur, other, rate);
-    expConvHint.textContent = `按${editingExpense ? '锁定' : '实时'}汇率 1 CNY = ${rate} JPY · 折合 ${fmtAmtCode(conv, other)}`;
+    expConvHint.textContent = `按${editingExpense ? '锁定' : '实时'}汇率 1 CNY = ${rate} JPY · 折合 ${fmtAmtCode(conv, other)}${accNote}`;
   } else {
-    expConvHint.textContent = `当前实时汇率：1 CNY = ${rate} JPY（记账后永久锁定该笔汇率）`;
+    expConvHint.textContent = `当前实时汇率：1 CNY = ${rate} JPY（记账后永久锁定该笔汇率）${accNote}`;
   }
 }
 
@@ -527,13 +613,41 @@ function renderExpenseCategoryGrid() {
   }
 }
 
-function openExpenseSheet({ expense = null, flow = 'out', category = '餐饮', currency = state.displayCurrency, note = '' } = {}) {
+function renderExpenseAccountGrid() {
+  expAccountGrid.replaceChildren();
+  const noneBtn = el('button', `exp-acc-chip${!expSheetAccountId ? ' active' : ''}`, '不指定');
+  noneBtn.type = 'button';
+  noneBtn.dataset.accId = '';
+  noneBtn.addEventListener('click', () => {
+    expSheetAccountId = '';
+    syncExpenseSheetUI();
+  });
+  expAccountGrid.appendChild(noneBtn);
+
+  for (const acc of state.accounts || []) {
+    const active = String(expSheetAccountId || '') === String(acc.id || '');
+    const btn = el('button', `exp-acc-chip${active ? ' active' : ''}`, `${acc.emoji || '💳'} ${acc.name}`);
+    btn.type = 'button';
+    btn.dataset.accId = String(acc.id || '');
+    btn.addEventListener('click', () => {
+      expSheetAccountId = String(acc.id || '');
+      if (!editingExpense && !String(expAmount.value || '').trim()) {
+        expSheetCur = String(acc.currency || 'JPY').toUpperCase() === 'CNY' ? 'CNY' : 'JPY';
+      }
+      syncExpenseSheetUI();
+    });
+    expAccountGrid.appendChild(btn);
+  }
+}
+
+function openExpenseSheet({ expense = null, flow = 'out', category = '餐饮', currency = state.displayCurrency, note = '', accountId = '' } = {}) {
   editingExpense = expense;
   if (expense) {
     expenseSheetTitle.textContent = '修改账目';
     expSheetFlow = expense.flow === 'in' ? 'in' : 'out';
     expSheetCur = expense.currency === 'CNY' ? 'CNY' : 'JPY';
     expSheetCat = expense.category || '其他';
+    expSheetAccountId = String(expense.accountId || '');
     expAmount.value = String(expense.amount);
     expDate.value = expense.date || ymd(new Date());
     expNote.value = expense.note || '';
@@ -547,6 +661,7 @@ function openExpenseSheet({ expense = null, flow = 'out', category = '餐饮', c
     expSheetFlow = flow === 'in' ? 'in' : 'out';
     expSheetCur = currency === 'CNY' ? 'CNY' : 'JPY';
     expSheetCat = flow === 'in' ? '收入' : (category || '餐饮');
+    expSheetAccountId = String(accountId || '');
     expAmount.value = '';
     expDate.value = ymd(new Date());
     expNote.value = note || '';
@@ -554,6 +669,7 @@ function openExpenseSheet({ expense = null, flow = 'out', category = '餐饮', c
   }
   expSaveBtn.disabled = false;
   renderExpenseCategoryGrid();
+  renderExpenseAccountGrid();
   syncExpenseSheetUI();
   expenseBackdrop.hidden = false;
   expenseSheet.hidden = false;
@@ -675,6 +791,56 @@ function closeAccountSheet() {
   editingAccount = null;
   accountBackdrop.hidden = true;
   accountSheet.hidden = true;
+}
+
+let editingQuota = null;
+
+function toDatetimeLocalVal(isoStr) {
+  if (!isoStr) return '';
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return '';
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function openQuotaSheet(q = null, presetProvider = 'Claude', presetLabel = '') {
+  editingQuota = q;
+  if (q) {
+    quotaSheetTitle.textContent = `修改额度 · ${q.provider}`;
+    quotaProvider.value = q.provider || 'Claude';
+    quotaUnit.value = q.unit || 'percent';
+    quotaLabel.value = q.label || '';
+    quotaPct.value = q.percentUsed !== null && q.percentUsed !== undefined ? String(q.percentUsed) : '';
+    quotaUsed.value = q.used !== null && q.used !== undefined ? String(q.used) : '';
+    quotaLimit.value = q.limit !== null && q.limit !== undefined ? String(q.limit) : '';
+    quotaResets.value = toDatetimeLocalVal(q.resetsAt);
+    quotaNote.value = q.note || '';
+    quotaDeleteBtn.hidden = false;
+    quotaDeleteBtn.disabled = false;
+    quotaDeleteBtn.dataset.armed = '';
+    quotaDeleteBtn.classList.remove('armed');
+    quotaDeleteBtn.textContent = '删除此项';
+  } else {
+    quotaSheetTitle.textContent = '添加 / 更新 AI 额度';
+    quotaProvider.value = presetProvider || 'Claude';
+    quotaUnit.value = presetProvider === 'Anthropic' ? 'USD' : 'percent';
+    quotaLabel.value = presetLabel || (presetProvider === 'Anthropic' ? 'API 本月花费' : presetProvider === 'Gemini' ? 'Gemini Pro 额度' : '5 小时额度');
+    quotaPct.value = '';
+    quotaUsed.value = '';
+    quotaLimit.value = '';
+    quotaResets.value = '';
+    quotaNote.value = '';
+    quotaDeleteBtn.hidden = true;
+  }
+  quotaSaveBtn.disabled = false;
+  quotaBackdrop.hidden = false;
+  quotaSheet.hidden = false;
+}
+
+function closeQuotaSheet() {
+  editingQuota = null;
+  quotaBackdrop.hidden = true;
+  quotaSheet.hidden = true;
 }
 
 function renderActivityModal() {
@@ -1215,7 +1381,6 @@ function renderLogView() {
     recentWrap.appendChild(scrollBox);
   }
   logCard.appendChild(recentWrap);
-  frag.appendChild(logCard);
 
   // === Card 2: Swipeable Day & Week Donuts (sorted by category) ===
   const t0 = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate());
@@ -1306,7 +1471,6 @@ function renderLogView() {
   }
   bdDetails.appendChild(bdList);
   pieCard.appendChild(bdDetails);
-  frag.appendChild(pieCard);
 
   // === Card 3: Goals ===
   const goalCard = el('section', 'card');
@@ -1422,7 +1586,12 @@ function renderLogView() {
 
   details.appendChild(gForm);
   goalCard.appendChild(details);
-  frag.appendChild(goalCard);
+
+  appendOrderedCards(frag, 'log', [
+    { id: 'log_main', title: '一键记录', node: logCard },
+    { id: 'log_donuts', title: '时间分配', node: pieCard },
+    { id: 'log_goals', title: '目标进度', node: goalCard },
+  ]);
 
   const selStart = quickInputFocused ? document.activeElement?.selectionStart : null;
   viewLog.replaceChildren(frag);
@@ -1679,7 +1848,6 @@ function renderScheduleView() {
     }
     calCard.appendChild(legend);
   }
-  frag.appendChild(calCard);
 
   // === Card 2: Agenda list for the visible range ===
   const visible = eventsInRange(events, days);
@@ -1723,8 +1891,14 @@ function renderScheduleView() {
       agCard.appendChild(list);
     }
   }
-  frag.appendChild(agCard);
-  frag.appendChild(buildTodoFragment());
+  const { noticeCard: tdNoticeCard, tdCard, rtCard } = buildTodoCards();
+  if (tdNoticeCard) frag.appendChild(tdNoticeCard);
+  appendOrderedCards(frag, 'schedule', [
+    { id: 'sched_grid', title: '日程表', node: calCard },
+    { id: 'sched_agenda', title: '日程列表', node: agCard },
+    { id: 'sched_todos', title: '待办清单', node: tdCard },
+    { id: 'sched_routines', title: '今日 Routine', node: rtCard },
+  ]);
 
   viewSchedule.replaceChildren(frag);
   const scroller = renderTimeGrid(gridBox, {
@@ -1740,15 +1914,14 @@ function renderScheduleView() {
   scroller.addEventListener('scroll', () => { calScrollTop = scroller.scrollTop; }, { passive: true });
 }
 
-function buildTodoFragment() {
+function buildTodoCards() {
   const todayStr = ymd(new Date());
-  const frag = document.createDocumentFragment();
 
+  let noticeCard = null;
   const notice = snapshotNotice(['todos', 'routines']);
   if (notice) {
-    const wrap = el('section', 'card');
-    wrap.appendChild(notice);
-    frag.appendChild(wrap);
+    noticeCard = el('section', 'card');
+    noticeCard.appendChild(notice);
   }
 
   // === Card 1: Todo List + Google Calendar Push Reminder ===
@@ -1911,7 +2084,6 @@ function buildTodoFragment() {
     }
     tdCard.appendChild(tdList);
   }
-  frag.appendChild(tdCard);
 
   // === Card 2: Daily Routine (resets each day automatically) ===
   const rtCard = el('section', 'card');
@@ -2005,9 +2177,8 @@ function buildTodoFragment() {
   });
   rtDet.appendChild(rtForm);
   rtCard.appendChild(rtDet);
-  frag.appendChild(rtCard);
 
-  return frag;
+  return { noticeCard, tdCard, rtCard };
 }
 
 function renderMoneyView() {
@@ -2024,13 +2195,13 @@ function renderMoneyView() {
     frag.appendChild(wrap);
   }
 
-  // === Card 1: Account Balances + Currency Switch + Live FX ===
-  const accCard = el('section', 'card');
-  const accHead = el('div', 'card-head');
-  const accTitleBox = el('div');
-  accTitleBox.append(
-    el('h2', 'card-title', '账户余额'),
-    el('p', 'card-sub', accSum.items.length ? `${accSum.items.length} 个账户 · 点任意项校准余额` : '添加微信、银行卡、PayPay 等余额'),
+  // === Card 1 (default): Quick Expense & Income Log + Top Currency Switch ===
+  const logCard = el('section', 'card');
+  const head = el('div', 'card-head');
+  const logTitleBox = el('div');
+  logTitleBox.append(
+    el('h2', 'card-title', '随手记账'),
+    el('p', 'card-sub', '本地秒记 · 记账即锁当日汇率'),
   );
   const topRight = el('div', 'money-top-right');
   const fxBtn = el('button', 'fx-pill', `1¥≈${fxRate}円 ↻`);
@@ -2045,70 +2216,11 @@ function renderMoneyView() {
     b.addEventListener('click', () => store.setDisplayCurrency(c));
     curSeg.appendChild(b);
   }
-  const addAccBtn = el('button', 'btn sm', '+ 账户');
-  addAccBtn.type = 'button';
-  addAccBtn.addEventListener('click', () => openAccountSheet(null));
-  topRight.append(fxBtn, curSeg, addAccBtn);
-  accHead.append(accTitleBox, topRight);
-  accCard.appendChild(accHead);
-
-  if (!accSum.items.length) {
-    accCard.appendChild(el('p', 'empty-msg', '还没有设置账户余额，点右上角「+ 账户」添加。'));
-  } else {
-    const hero = el('div', 'acc-hero');
-    hero.append(
-      el('div', 'acc-total-val', fmtAmt(accSum.totalAccounts, cur)),
-      el('div', 'acc-total-sub', `总余额 ≈ ${fmtAmtCode(accSum.totalAccountsOther, accSum.otherCur)}`),
-    );
-    accCard.appendChild(hero);
-
-    if (accSum.hasPostCheckActivity) {
-      const sign = accSum.netSinceCheck > 0 ? '+' : '-';
-      accCard.appendChild(
-        el(
-          'div',
-          'acc-est-pill',
-          `校准后流水 ${sign}${fmtAmt(Math.abs(accSum.netSinceCheck), cur)} · 估算当前可用 ${fmtAmt(accSum.estimatedBalance, cur)}`,
-        ),
-      );
-    }
-
-    const accList = el('div', 'acc-list');
-    for (const acc of accSum.items) {
-      const row = el('button', 'acc-row');
-      row.type = 'button';
-      const left = el('div', 'acc-row-left');
-      left.append(el('span', 'acc-row-emo', acc.emoji || '💳'));
-      const info = el('div', 'acc-row-info');
-      info.append(
-        el('div', 'acc-row-name', acc.name),
-        el('div', 'acc-row-time', acc.updatedAt ? `更新于 ${ago(acc.updatedAt)}` : '待校准'),
-      );
-      left.appendChild(info);
-
-      const right = el('div', 'acc-row-right');
-      right.append(
-        el('div', 'acc-row-bal', fmtAmtCode(acc.balance, acc.currency)),
-        el('div', 'acc-row-conv', acc.currency === cur ? `≈ ${fmtAmtCode(acc.otherValue, acc.otherCur)}` : `≈ ${fmtAmtCode(acc.displayValue, cur)}`),
-      );
-      row.append(left, right);
-      row.addEventListener('click', () => openAccountSheet(acc));
-      accList.appendChild(row);
-    }
-    accCard.appendChild(accList);
-  }
-  frag.appendChild(accCard);
-
-  // === Card 2: Quick Expense & Income Log ===
-  const logCard = el('section', 'card');
-  const head = el('div', 'card-head');
-  head.append(
-    el('h2', 'card-title', '随手记账'),
-    el('span', 'card-sub', `本地秒记 · 记账即锁当日汇率`),
-  );
+  topRight.append(fxBtn, curSeg);
+  head.append(logTitleBox, topRight);
   logCard.appendChild(head);
 
-  // Shorthand Input Form
+  // Shorthand Input Form ([事件] [金额] [账户])
   const qForm = el('form', 'quick-form');
   qForm.autocomplete = 'off';
   const qRow = el('div', 'quick-row');
@@ -2116,7 +2228,7 @@ function renderMoneyView() {
   qInput.type = 'text';
   qInput.id = 'money-quick-input';
   qInput.className = 'field-input';
-  qInput.placeholder = `速记：拉面 1200jpy、打车 35cny、+奖学金 5000`;
+  qInput.placeholder = '速记：拉面 1000 日元现金、买水 15 微信、+收入 5000 中信';
   qInput.setAttribute('aria-label', '消费速记栏');
   qInput.enterKeyHint = 'send';
   qInput.value = moneyQuickDraft;
@@ -2132,18 +2244,22 @@ function renderMoneyView() {
       qPrev.textContent = '';
       return;
     }
-    const parsed = parseExpenseQuickText(val, ymd(new Date()), cur);
+    const parsed = parseExpenseQuickText(val, ymd(new Date()), cur, state.accounts);
     qPrev.hidden = false;
     qPrev.replaceChildren();
     if (parsed.ok) {
       const it = parsed.item;
       const other = it.currency === 'JPY' ? 'CNY' : 'JPY';
       const conv = convertCurrency(it.amount, it.currency, other, fxRate);
+      const matchedAcc = it.accountId
+        ? (state.accounts || []).find((a) => String(a.id || '') === String(it.accountId))
+        : null;
+      const accText = matchedAcc ? ` · ${matchedAcc.emoji || '💳'} ${matchedAcc.name}` : '';
       qPrev.appendChild(
         el(
           'span',
           'preview-ok',
-          `${it.flow === 'in' ? '收入' : it.category} ${fmtAmtCode(it.amount, it.currency)} (≈ ${fmtAmtCode(conv, other)})${it.note ? ` · ${it.note}` : ''}`,
+          `${it.flow === 'in' ? '收入' : it.category} ${fmtAmtCode(it.amount, it.currency)} (≈ ${fmtAmtCode(conv, other)})${accText}${it.note ? ` · ${it.note}` : ''}`,
         ),
       );
     } else {
@@ -2158,7 +2274,7 @@ function renderMoneyView() {
   });
   qForm.addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    const parsed = parseExpenseQuickText(qInput.value, ymd(new Date()), cur);
+    const parsed = parseExpenseQuickText(qInput.value, ymd(new Date()), cur, state.accounts);
     if (!parsed.ok) {
       updateMoneyPreview();
       showToast(parsed.error, 'bad');
@@ -2193,9 +2309,8 @@ function renderMoneyView() {
   inBtn.addEventListener('click', () => openExpenseSheet({ flow: 'in', category: '收入', currency: cur }));
   catGrid.appendChild(inBtn);
   logCard.appendChild(catGrid);
-  frag.appendChild(logCard);
 
-  // === Card 2: Monthly Summary, Balance & Category Budgets ===
+  // === Card 2 (default): Monthly Summary, Remaining-Income Bar & Category Budgets ===
   const bdgCard = el('section', 'card');
   const bdgHead = el('div', 'card-head');
   const mNav = el('div', 'cal-nav');
@@ -2219,6 +2334,41 @@ function renderMoneyView() {
   setBdgBtn.addEventListener('click', () => openBudgetSheet('total'));
   bdgHead.append(mNav, setBdgBtn);
   bdgCard.appendChild(bdgHead);
+
+  // Remaining-income bar right above the out/in/net strip (max = monthIn; green if net >= 0, red if net < 0)
+  const incomeBarWrap = el('div', 'money-income-bar-wrap');
+  const incomeBarTop = el('div', 'income-bar-top');
+  incomeBarTop.appendChild(el('span', 'income-bar-lbl', `${sum.info.label}收入余额`));
+  const incomeTrack = el('div', 'prog-track income-track');
+  const incomeFill = el('i', 'prog-fill');
+  if (sum.monthIn > 0) {
+    if (sum.monthNet >= 0) {
+      const remPct = Math.max(0, Math.min(100, Math.round((sum.monthNet / sum.monthIn) * 100)));
+      incomeBarTop.appendChild(
+        el('span', 'income-bar-val ok', `余 ${fmtAmt(sum.monthNet, cur)} / ${fmtAmt(sum.monthIn, cur)} (${remPct}%)`),
+      );
+      incomeFill.style.width = `${remPct}%`;
+      incomeFill.style.background = 'var(--ok)';
+    } else {
+      incomeBarTop.appendChild(
+        el('span', 'income-bar-val bad', `超支 ${fmtAmt(Math.abs(sum.monthNet), cur)}（超出收入）`),
+      );
+      incomeFill.style.width = '100%';
+      incomeFill.style.background = 'var(--bad)';
+    }
+  } else if (sum.monthOut > 0) {
+    incomeBarTop.appendChild(
+      el('span', 'income-bar-val bad', `超支 ${fmtAmt(sum.monthOut, cur)}（暂无收入）`),
+    );
+    incomeFill.style.width = '100%';
+    incomeFill.style.background = 'var(--bad)';
+  } else {
+    incomeBarTop.appendChild(el('span', 'income-bar-val muted', '暂无收支'));
+    incomeFill.style.width = '0%';
+  }
+  incomeTrack.appendChild(incomeFill);
+  incomeBarWrap.append(incomeBarTop, incomeTrack);
+  bdgCard.appendChild(incomeBarWrap);
 
   const strip = el('div', 'money-summary-strip');
   const statOut = el('div', 'money-stat-box');
@@ -2274,9 +2424,8 @@ function renderMoneyView() {
     bdgList.appendChild(rowBtn);
   }
   bdgCard.appendChild(bdgList);
-  frag.appendChild(bdgCard);
 
-  // === Card 3: Monthly Spending Charts ===
+  // === Card 3 (default): Monthly Spending Charts ===
   const chartCard = el('section', 'card');
   const chartHead = el('div', 'card-head');
   chartHead.append(
@@ -2289,9 +2438,68 @@ function renderMoneyView() {
   const dailyBox = el('div', 'chart-box');
   chartsGrid.append(donutBox, dailyBox);
   chartCard.appendChild(chartsGrid);
-  frag.appendChild(chartCard);
 
-  // === Card 4: Ledger List ===
+  // === Card 4 (default): Account Balances ===
+  const accCard = el('section', 'card');
+  const accHead = el('div', 'card-head');
+  const accTitleBox = el('div');
+  accTitleBox.append(
+    el('h2', 'card-title', '账户余额'),
+    el('p', 'card-sub', accSum.items.length ? `${accSum.items.length} 个账户 · 记账自动同步` : '添加微信、银行卡、PayPay 等余额'),
+  );
+  const addAccBtn = el('button', 'btn sm', '+ 账户');
+  addAccBtn.type = 'button';
+  addAccBtn.addEventListener('click', () => openAccountSheet(null));
+  accHead.append(accTitleBox, addAccBtn);
+  accCard.appendChild(accHead);
+
+  if (!accSum.items.length) {
+    accCard.appendChild(el('p', 'empty-msg', '还没有设置账户余额，点右上角「+ 账户」添加。'));
+  } else {
+    const hero = el('div', 'acc-hero');
+    hero.append(
+      el('div', 'acc-total-val', fmtAmt(accSum.totalAccounts, cur)),
+      el('div', 'acc-total-sub', `总余额 ≈ ${fmtAmtCode(accSum.totalAccountsOther, accSum.otherCur)}`),
+    );
+    accCard.appendChild(hero);
+
+    if (accSum.hasPostCheckActivity) {
+      const sign = accSum.netSinceCheck > 0 ? '+' : '-';
+      accCard.appendChild(
+        el(
+          'div',
+          'acc-est-pill',
+          `未关联账户流水 ${sign}${fmtAmt(Math.abs(accSum.netSinceCheck), cur)} · 估算可用 ${fmtAmt(accSum.estimatedBalance, cur)}`,
+        ),
+      );
+    }
+
+    const accList = el('div', 'acc-list');
+    for (const acc of accSum.items) {
+      const row = el('button', 'acc-row');
+      row.type = 'button';
+      const left = el('div', 'acc-row-left');
+      left.append(el('span', 'acc-row-emo', acc.emoji || '💳'));
+      const info = el('div', 'acc-row-info');
+      info.append(
+        el('div', 'acc-row-name', acc.name),
+        el('div', 'acc-row-time', acc.updatedAt ? `更新于 ${ago(acc.updatedAt)}` : '待校准'),
+      );
+      left.appendChild(info);
+
+      const right = el('div', 'acc-row-right');
+      right.append(
+        el('div', 'acc-row-bal', fmtAmtCode(acc.balance, acc.currency)),
+        el('div', 'acc-row-conv', acc.currency === cur ? `≈ ${fmtAmtCode(acc.otherValue, acc.otherCur)}` : `≈ ${fmtAmtCode(acc.displayValue, cur)}`),
+      );
+      row.append(left, right);
+      row.addEventListener('click', () => openAccountSheet(acc));
+      accList.appendChild(row);
+    }
+    accCard.appendChild(accList);
+  }
+
+  // === Card 5 (default): Ledger List ===
   const txCard = el('section', 'card');
   const txHead = el('div', 'card-head');
   txHead.append(el('h2', 'card-title', `${sum.info.label}流水 (${sum.monthEntries.length})`));
@@ -2323,10 +2531,23 @@ function renderMoneyView() {
       const ic = el('span', 'act-circle sm', meta.emoji);
       ic.style.setProperty('--act-c', meta.color);
 
+      const matchedAcc = tx.accountId
+        ? (state.accounts || []).find((a) => String(a.id || '') === String(tx.accountId))
+        : null;
+      const accBadge = matchedAcc
+        ? `${matchedAcc.emoji || '💳'} ${matchedAcc.name}`
+        : (tx.accountName || '');
+
       const info = el('div', 'tx-info');
+      const metaLine = el('div', 'tx-meta');
+      metaLine.append(document.createTextNode(`${md(tx.date)} · ${meta.label}`));
+      if (accBadge) {
+        metaLine.append(document.createTextNode(' · '), el('span', 'tx-acc-tag', accBadge));
+      }
+      metaLine.append(document.createTextNode(` · 汇率 ${tx.rateCnyToJpy}`));
       info.append(
         el('div', 'tx-title', tx.note || (tx.flow === 'in' ? '收入' : meta.label)),
-        el('div', 'tx-meta', `${md(tx.date)} · ${meta.label} · 汇率 ${tx.rateCnyToJpy}`),
+        metaLine,
       );
 
       const amts = el('div', 'tx-amts');
@@ -2351,7 +2572,14 @@ function renderMoneyView() {
     scroller.appendChild(ul);
     txCard.appendChild(scroller);
   }
-  frag.appendChild(txCard);
+
+  appendOrderedCards(frag, 'money', [
+    { id: 'money_log', title: '随手记账', node: logCard },
+    { id: 'money_summary', title: '本月收支 & 预算', node: bdgCard },
+    { id: 'money_charts', title: '消费统计', node: chartCard },
+    { id: 'money_accounts', title: '账户余额', node: accCard },
+    { id: 'money_tx', title: '本月流水', node: txCard },
+  ]);
 
   const selStart = moneyQuickFocused ? document.activeElement?.selectionStart : null;
   viewMoney.replaceChildren(frag);
@@ -2423,10 +2651,130 @@ function renderCompactSession(s, kidsMap, depth = 0) {
   return dd;
 }
 
+function formatQuotaValue(q) {
+  const pctNum = q.percentUsed !== null && q.percentUsed !== undefined && Number.isFinite(Number(q.percentUsed))
+    ? Number(q.percentUsed)
+    : (Number(q.used) > 0 && Number(q.limit) > 0 ? Math.round((Number(q.used) / Number(q.limit)) * 1000) / 10 : null);
+  const unit = String(q.unit || 'percent');
+  let valStr = '';
+  if (unit === 'USD') {
+    const uStr = q.used !== null && q.used !== undefined ? `$${Number(q.used).toFixed(2).replace(/\.00$/, '')}` : '';
+    const lStr = q.limit !== null && q.limit !== undefined ? `$${Number(q.limit).toFixed(2).replace(/\.00$/, '')}` : '';
+    valStr = uStr && lStr ? `${uStr} / ${lStr}` : (uStr || (pctNum !== null ? `${pctNum}%` : '—'));
+    if (pctNum !== null && uStr && lStr) valStr += ` (${pctNum}%)`;
+  } else if (unit !== 'percent' && q.used !== null && q.used !== undefined) {
+    const unitLabel = unit === 'credits' ? 'credits' : unit;
+    valStr = q.limit !== null && q.limit !== undefined ? `${q.used} / ${q.limit} ${unitLabel}` : `${q.used} ${unitLabel}`;
+  } else if (pctNum !== null) {
+    valStr = `${pctNum}%`;
+  } else {
+    valStr = '—';
+  }
+  return { valStr, pctNum };
+}
+
 function renderAgentsView() {
   const grouped = groupSessions(state.sessions);
   const usageSummary = computeUsageSummary(state.usage, new Date(), 14);
   const frag = document.createDocumentFragment();
+
+  // === Card 1 (default): AI Quotas (Claude, Gemini / Antigravity, Anthropic API, Codex) ===
+  const quotaCard = el('section', 'card');
+  const quotas = Array.isArray(state.quotas) ? state.quotas : [];
+  let latestQuotaIso = '';
+  for (const q of quotas) {
+    if (q.snapshotAt && (!latestQuotaIso || q.snapshotAt > latestQuotaIso)) latestQuotaIso = q.snapshotAt;
+  }
+  const quotaHead = el('div', 'card-head');
+  const qHeadLeft = el('div');
+  qHeadLeft.append(
+    el('h2', 'card-title', 'AI 额度'),
+    el('p', 'card-sub', latestQuotaIso ? `更新于 ${ago(latestQuotaIso)}` : 'Claude · Gemini · Anthropic'),
+  );
+  const addQBtn = el('button', 'btn sm', '+ 更新');
+  addQBtn.type = 'button';
+  addQBtn.addEventListener('click', () => openQuotaSheet(null));
+  quotaHead.append(qHeadLeft, addQBtn);
+  quotaCard.appendChild(quotaHead);
+
+  if (!quotas.length) {
+    quotaCard.appendChild(
+      el('p', 'empty-msg', '暂无额度记录。可点下方快速录入，或由 Claude Duet / 本机脚本自动推送到 ai_quota。'),
+    );
+    const qRow = el('div', 'quota-quick-row');
+    for (const preset of [
+      { provider: 'Claude', label: '5 小时额度', text: '+ Claude 额度' },
+      { provider: 'Gemini', label: 'Gemini Pro 额度', text: '+ Gemini 额度' },
+      { provider: 'Anthropic', label: 'API 本月花费', text: '+ Anthropic 额度' },
+    ]) {
+      const b = el('button', 'btn sm', preset.text);
+      b.type = 'button';
+      b.addEventListener('click', () => openQuotaSheet(null, preset.provider, preset.label));
+      qRow.appendChild(b);
+    }
+    quotaCard.appendChild(qRow);
+  } else {
+    const providerOrder = ['Claude', 'Gemini', 'Anthropic', 'Codex', 'DeepSeek'];
+    const byProv = new Map();
+    for (const q of quotas) {
+      const prov = q.provider || '其他';
+      if (!byProv.has(prov)) byProv.set(prov, []);
+      byProv.get(prov).push(q);
+    }
+    const orderedProvs = [
+      ...providerOrder.filter((p) => byProv.has(p)),
+      ...[...byProv.keys()].filter((p) => !providerOrder.includes(p)),
+    ];
+
+    const groupsWrap = el('div', 'quota-groups');
+    for (const prov of orderedProvs) {
+      const grp = el('div', 'quota-group');
+      const gHead = el('div', 'quota-group-head');
+      const dot = el('span', 'agent-dot');
+      dot.style.background = agentColor(prov);
+      gHead.append(dot, el('span', '', prov));
+      grp.appendChild(gHead);
+
+      const list = el('div', 'quota-list');
+      for (const q of byProv.get(prov)) {
+        const { valStr, pctNum } = formatQuotaValue(q);
+        const itemBtn = el('button', 'quota-item');
+        itemBtn.type = 'button';
+
+        const top = el('div', 'quota-top');
+        top.append(
+          el('span', 'quota-lbl', q.label),
+          el('span', `quota-val${pctNum >= 85 ? ' bad' : pctNum >= 70 ? ' warn' : ''}`, valStr),
+        );
+        itemBtn.appendChild(top);
+
+        if (pctNum !== null) {
+          const track = el('div', 'prog-track');
+          const fill = el('i', 'prog-fill');
+          fill.style.width = `${Math.max(0, Math.min(100, pctNum))}%`;
+          fill.style.background = pctNum >= 85 ? 'var(--bad)' : pctNum >= 70 ? 'var(--warn)' : agentColor(prov);
+          track.appendChild(fill);
+          itemBtn.appendChild(track);
+        }
+
+        const resetStr = until(q.resetsAt);
+        const snapStr = q.snapshotAt ? ago(q.snapshotAt) : '';
+        if (q.note || resetStr || snapStr) {
+          const foot = el('div', 'quota-foot');
+          foot.append(
+            el('span', '', q.note || (snapStr ? `同步于 ${snapStr}` : '')),
+            el('span', 'quota-reset', resetStr || (q.note && snapStr ? snapStr : '')),
+          );
+          itemBtn.appendChild(foot);
+        }
+        itemBtn.addEventListener('click', () => openQuotaSheet(q));
+        list.appendChild(itemBtn);
+      }
+      grp.appendChild(list);
+      groupsWrap.appendChild(grp);
+    }
+    quotaCard.appendChild(groupsWrap);
+  }
 
   const sessCard = el('section', 'card');
   const sessHead = el('div', 'card-head');
@@ -2506,7 +2854,6 @@ function renderAgentsView() {
       sessCard.appendChild(restList);
     }
   }
-  frag.appendChild(sessCard);
 
   const usageCard = el('section', 'card');
   const usageHead = el('div', 'card-head');
@@ -2540,7 +2887,11 @@ function renderAgentsView() {
     usageCard.appendChild(modelChips);
   }
 
-  frag.appendChild(usageCard);
+  appendOrderedCards(frag, 'agents', [
+    { id: 'ag_quota', title: 'AI 额度', node: quotaCard },
+    { id: 'ag_sessions', title: 'AI 工作台', node: sessCard },
+    { id: 'ag_usage', title: '14 天 Token 用量', node: usageCard },
+  ]);
   viewAgents.replaceChildren(frag);
   renderUsageChart(usageBox, usageSummary);
 }
@@ -2604,7 +2955,6 @@ function renderStatsView() {
     makeKpi('累计已记录', ins.totalShort, `日均 ${ins.avgTotalShort} · ${ins.activeDays} 天`),
   );
   catCard.appendChild(kpiGrid);
-  frag.appendChild(catCard);
 
   // === Card 2: Activity Breakdown Ranking ===
   const rankCard = el('section', 'card');
@@ -2642,7 +2992,6 @@ function renderStatsView() {
     }
   }
   rankCard.appendChild(bdList);
-  frag.appendChild(rankCard);
 
   // === Card 3: 14-Day Trend (Category vs Activity toggle) ===
   const trendCard = el('section', 'card');
@@ -2661,7 +3010,6 @@ function renderStatsView() {
 
   const trendBox = el('div', 'chart-box');
   trendCard.appendChild(trendBox);
-  frag.appendChild(trendCard);
 
   // === Card 4: Single Activity 30-Day Heatmap ===
   const hmCard = el('section', 'card');
@@ -2686,7 +3034,13 @@ function renderStatsView() {
 
   const hmBox = el('div', 'hm-box mt-sm');
   hmCard.appendChild(hmBox);
-  frag.appendChild(hmCard);
+
+  appendOrderedCards(frag, 'stats', [
+    { id: 'stats_cat', title: '分类结构与洞察', node: catCard },
+    { id: 'stats_rank', title: '活动用时排行', node: rankCard },
+    { id: 'stats_trend', title: '最近 14 天趋势', node: trendCard },
+    { id: 'stats_heatmap', title: '30 天打卡热力图', node: hmCard },
+  ]);
 
   viewStats.replaceChildren(frag);
   renderTimeTrend(trendBox, trend);
@@ -2774,6 +3128,10 @@ tabButtons.forEach((btn) => {
     store.setTab(btn.dataset.tab);
     appMain.scrollTo({ top: 0, behavior: 'instant' });
   });
+});
+
+btnLayout.addEventListener('click', () => {
+  store.toggleLayoutEdit();
 });
 
 btnTheme.addEventListener('click', () => {
@@ -2963,6 +3321,7 @@ document.addEventListener('keydown', (ev) => {
   if (!expenseSheet.hidden) closeExpenseSheet();
   if (!budgetSheet.hidden) closeBudgetSheet();
   if (!accountSheet.hidden) closeAccountSheet();
+  if (!quotaSheet.hidden) closeQuotaSheet();
 });
 
 syncErrBanner.addEventListener('click', () => {
@@ -3059,6 +3418,9 @@ expenseForm.addEventListener('submit', async (ev) => {
     return;
   }
   expSaveBtn.disabled = true;
+  const selectedAcc = expSheetAccountId
+    ? (state.accounts || []).find((a) => String(a.id || '') === String(expSheetAccountId))
+    : null;
   const ok = await store.saveExpense(
     {
       id: editingExpense ? editingExpense.id : '',
@@ -3068,6 +3430,8 @@ expenseForm.addEventListener('submit', async (ev) => {
       category: expSheetFlow === 'in' ? '收入' : expSheetCat,
       date: expDate.value || ymd(new Date()),
       note: expNote.value.trim(),
+      accountId: expSheetAccountId || '',
+      accountName: selectedAcc ? selectedAcc.name : '',
       rateCnyToJpy: editingExpense ? editingExpense.rateCnyToJpy : state.fx?.cnyToJpy,
     },
     { onToast: showToast },
@@ -3134,6 +3498,45 @@ bdgDeleteBtn.addEventListener('click', () => {
   armDeleteButton(bdgDeleteBtn, async () => {
     const ok = await store.removeBudget(target, { onToast: showToast });
     if (ok) closeBudgetSheet();
+  });
+});
+
+// AI Quota Sheet listeners
+quotaSheetClose.addEventListener('click', closeQuotaSheet);
+quotaBackdrop.addEventListener('click', closeQuotaSheet);
+quotaForm.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const prov = String(quotaProvider.value || '').trim();
+  const lbl = quotaLabel.value.trim();
+  if (!prov || !lbl) {
+    showToast('请填写平台与额度项目名称', 'bad');
+    return;
+  }
+  const resetsRaw = quotaResets.value ? new Date(quotaResets.value).toISOString() : '';
+  quotaSaveBtn.disabled = true;
+  const ok = await store.saveQuota(
+    {
+      id: editingQuota ? editingQuota.id : '',
+      provider: prov,
+      unit: quotaUnit.value || 'percent',
+      label: lbl,
+      percentUsed: quotaPct.value === '' ? null : Number(quotaPct.value),
+      used: quotaUsed.value === '' ? null : Number(quotaUsed.value),
+      limit: quotaLimit.value === '' ? null : Number(quotaLimit.value),
+      resetsAt: resetsRaw,
+      note: quotaNote.value.trim(),
+    },
+    { onToast: showToast },
+  );
+  quotaSaveBtn.disabled = false;
+  if (ok) closeQuotaSheet();
+});
+quotaDeleteBtn.addEventListener('click', () => {
+  const target = editingQuota;
+  if (!target) return;
+  armDeleteButton(quotaDeleteBtn, async () => {
+    const ok = await store.removeQuota(target, { onToast: showToast });
+    if (ok) closeQuotaSheet();
   });
 });
 

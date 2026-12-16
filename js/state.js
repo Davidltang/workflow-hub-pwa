@@ -7,6 +7,7 @@ import {
   deleteCalendarEvent,
   deleteExpense,
   deleteGoal,
+  deleteQuota,
   deleteRoutine,
   deleteTime,
   deleteTodo,
@@ -29,6 +30,7 @@ import {
   upsertBudget,
   upsertExpense,
   upsertGoal,
+  upsertQuota,
   upsertRoutine,
   upsertTodo,
 } from './api.js';
@@ -43,6 +45,60 @@ const CAL_VIEW_KEY = 'wfh_cal_view_v1';
 const CURRENCY_KEY = 'wfh_currency_v1';
 const LIVE_CACHE_KEY = 'wfh_live_cache_v1';
 const SYNC_QUEUE_KEY = 'wfh_sync_queue_v1';
+const CARD_ORDER_KEY = 'wfh_card_order_v1';
+
+export const DEFAULT_CARD_ORDERS = {
+  log: ['log_main', 'log_donuts', 'log_goals'],
+  schedule: ['sched_grid', 'sched_agenda', 'sched_todos', 'sched_routines'],
+  agents: ['ag_quota', 'ag_sessions', 'ag_usage'],
+  money: ['money_log', 'money_summary', 'money_charts', 'money_accounts', 'money_tx'],
+  stats: ['stats_cat', 'stats_rank', 'stats_trend', 'stats_heatmap'],
+};
+
+function normalizeTabOrder(tab, rawArr) {
+  const def = DEFAULT_CARD_ORDERS[tab] || [];
+  if (!Array.isArray(rawArr) || !rawArr.length) return def.slice();
+  const seen = new Set();
+  const out = [];
+  for (const id of rawArr) {
+    if (def.includes(id) && !seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  for (const id of def) {
+    if (!seen.has(id)) out.push(id);
+  }
+  return out;
+}
+
+function loadCardOrders() {
+  const base = {};
+  for (const tab of Object.keys(DEFAULT_CARD_ORDERS)) {
+    base[tab] = DEFAULT_CARD_ORDERS[tab].slice();
+  }
+  try {
+    const raw = localStorage.getItem(CARD_ORDER_KEY);
+    if (!raw) return base;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      for (const tab of Object.keys(DEFAULT_CARD_ORDERS)) {
+        base[tab] = normalizeTabOrder(tab, parsed[tab]);
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return base;
+}
+
+function saveCardOrders(orders) {
+  try {
+    localStorage.setItem(CARD_ORDER_KEY, JSON.stringify(orders));
+  } catch {
+    // ignore
+  }
+}
 
 function loadCurrencyPref() {
   try {
@@ -78,6 +134,7 @@ function loadLiveCache() {
       expenses: Array.isArray(p.expenses) ? p.expenses : [],
       budgets: Array.isArray(p.budgets) ? p.budgets : [],
       accounts: Array.isArray(p.accounts) ? p.accounts : [],
+      quotas: Array.isArray(p.quotas) ? p.quotas : [],
       fx: p.fx && typeof p.fx === 'object' ? p.fx : { cnyToJpy: DEFAULT_FX_RATE, updatedAt: '', source: '' },
       serverTime: String(p.serverTime || ''),
       calApiEvents: Array.isArray(p.calApiEvents) ? p.calApiEvents : null,
@@ -188,6 +245,7 @@ function loadDemoSnapshot() {
           expenses: Array.isArray(parsed.expenses) ? parsed.expenses : [],
           budgets: Array.isArray(parsed.budgets) ? parsed.budgets : [],
           accounts: Array.isArray(parsed.accounts) ? parsed.accounts : [],
+          quotas: Array.isArray(parsed.quotas) ? parsed.quotas : [],
           fx: parsed.fx && typeof parsed.fx === 'object' ? parsed.fx : { cnyToJpy: DEFAULT_FX_RATE, updatedAt: '', source: 'demo' },
           serverTime: String(parsed.serverTime || ''),
         };
@@ -209,6 +267,7 @@ function loadDemoSnapshot() {
     expenses: fresh.expenses || [],
     budgets: fresh.budgets || [],
     accounts: fresh.accounts || [],
+    quotas: fresh.ai_quota || [],
     fx: fresh.fx || { cnyToJpy: DEFAULT_FX_RATE, updatedAt: '', source: 'demo' },
     serverTime: fresh.serverTime,
   };
@@ -229,6 +288,7 @@ function persistDemoIfNeeded(state) {
       expenses: state.expenses,
       budgets: state.budgets,
       accounts: state.accounts,
+      quotas: state.quotas,
       fx: state.fx,
       serverTime: state.serverTime,
     }));
@@ -256,6 +316,7 @@ export function createStore() {
         expenses: [],
         budgets: [],
         accounts: [],
+        quotas: [],
         fx: { cnyToJpy: DEFAULT_FX_RATE, updatedAt: '', source: '' },
         serverTime: '',
         calApiEvents: null,
@@ -308,6 +369,9 @@ export function createStore() {
     expenses: initial.expenses,
     budgets: initial.budgets,
     accounts: initial.accounts || [],
+    quotas: initial.quotas || [],
+    cardOrders: loadCardOrders(),
+    layoutEditMode: false,
     fx: initial.fx,
     serverTime: initial.serverTime,
     lastSyncedAt: initial.lastSyncedAt || '',
@@ -339,6 +403,7 @@ export function createStore() {
         expenses: state.expenses,
         budgets: state.budgets,
         accounts: state.accounts,
+        quotas: state.quotas,
         fx: state.fx,
         serverTime: state.serverTime,
         calApiEvents: state.calApi.status === 'ok' ? state.calApi.events : null,
@@ -379,6 +444,7 @@ export function createStore() {
     state.expenses = snap.expenses || [];
     state.budgets = snap.budgets || [];
     state.accounts = snap.accounts || [];
+    state.quotas = snap.quotas || [];
     if (snap.fx && snap.fx.source !== 'fallback' && Number(snap.fx.cnyToJpy) > 5) {
       state.fx = snap.fx;
     }
@@ -516,6 +582,14 @@ export function createStore() {
       }
       case 'delete_account':
         return deleteAccount(state.config, a.account);
+      case 'upsert_quota': {
+        const res = await upsertQuota(state.config, a.quota);
+        const savedQ = res.quota || (Array.isArray(res.items) ? res.items[0] : null);
+        if (savedQ) state.quotas = reconcileTempId(state.quotas, a.quota.id, savedQ);
+        return res;
+      }
+      case 'delete_quota':
+        return deleteQuota(state.config, a.quota);
       case 'create_event': {
         const res = await createCalendarEvent(state.config, a.payload);
         if (res.event && state.calApi.status === 'ok') {
@@ -865,6 +939,7 @@ export function createStore() {
         expenses: fresh.expenses || [],
         budgets: fresh.budgets || [],
         accounts: fresh.accounts || [],
+        quotas: fresh.ai_quota || [],
         fx: fresh.fx,
         serverTime: fresh.serverTime,
       });
@@ -1308,6 +1383,14 @@ export function createStore() {
         || (existing && existing.date === dateStr && existing.timestamp)
         || (dateStr === ymd(new Date()) ? formatLocalIso(new Date()) : combineDateAndTimeIso(dateStr, '12:00'));
 
+      const accountId = String(input.accountId || '').trim();
+      const matchedAcc = accountId
+        ? state.accounts.find((a) => String(a.id || '') === accountId)
+        : null;
+      const accountName = matchedAcc
+        ? matchedAcc.name
+        : String(accountId ? (input.accountName || '') : '').trim();
+
       const nextExp = {
         id: input.id || `exp_${Date.now()}`,
         date: dateStr,
@@ -1321,7 +1404,56 @@ export function createStore() {
         category: String(input.category || (flow === 'in' ? '收入' : '其他')).trim(),
         note: String(input.note || '').trim(),
         source: state.isDemo ? 'Demo' : (existing?.source || 'PWA'),
+        accountId,
+        accountName,
       };
+
+      const applySignedDelta = (accId, signedDeltaInAccCur) => {
+        if (!accId || !signedDeltaInAccCur) return;
+        const aIdx = state.accounts.findIndex((a) => String(a.id || '') === String(accId));
+        if (aIdx < 0) return;
+        const acc = state.accounts[aIdx];
+        const aCur = String(acc.currency || 'JPY').toUpperCase() === 'CNY' ? 'CNY' : 'JPY';
+        const rawNext = Number(acc.balance || 0) + signedDeltaInAccCur;
+        const nextBal = aCur === 'JPY' ? Math.round(rawNext) : Math.round(rawNext * 100) / 100;
+        const updatedAcc = {
+          ...acc,
+          balance: nextBal,
+          updatedAt: formatLocalIso(new Date()),
+        };
+        state.accounts = state.accounts.map((a, i) => (i === aIdx ? updatedAcc : a));
+        if (!state.isDemo) {
+          enqueueSync('upsert_account', { account: updatedAcc }, {}, onToast);
+        }
+      };
+
+      const signedInTargetCur = (tx, targetCur, fallbackRate) => {
+        if (!tx || !(Number(tx.amount) > 0)) return 0;
+        const r = normalizeRate(tx.rateCnyToJpy || fallbackRate);
+        const absVal = convertCurrency(tx.amount, tx.currency, targetCur, r);
+        return tx.flow === 'in' ? absVal : -absVal;
+      };
+
+      if (isEdit && existing.accountId && existing.accountId === accountId) {
+        const curAcc = state.accounts.find((a) => String(a.id || '') === accountId);
+        if (curAcc) {
+          const aCur = String(curAcc.currency || 'JPY').toUpperCase() === 'CNY' ? 'CNY' : 'JPY';
+          const delta = signedInTargetCur(nextExp, aCur, rate) - signedInTargetCur(existing, aCur, rate);
+          if (delta !== 0) applySignedDelta(accountId, delta);
+        }
+      } else {
+        if (isEdit && existing.accountId) {
+          const prevAcc = state.accounts.find((a) => String(a.id || '') === String(existing.accountId));
+          if (prevAcc) {
+            const pCur = String(prevAcc.currency || 'JPY').toUpperCase() === 'CNY' ? 'CNY' : 'JPY';
+            applySignedDelta(existing.accountId, -signedInTargetCur(existing, pCur, rate));
+          }
+        }
+        if (accountId && matchedAcc) {
+          const nCur = String(matchedAcc.currency || 'JPY').toUpperCase() === 'CNY' ? 'CNY' : 'JPY';
+          applySignedDelta(accountId, signedInTargetCur(nextExp, nCur, rate));
+        }
+      }
 
       state.expenses = isEdit
         ? state.expenses.map((e, i) => (i === idx ? nextExp : e))
@@ -1334,13 +1466,39 @@ export function createStore() {
         const fxStale = !isEdit && (!state.fx?.updatedAt || state.fx.source === 'fallback' || !Number.isFinite(fxAgeMs) || fxAgeMs > 3600000);
         enqueueSync('upsert_expense', { expense: nextExp }, { fxNeedsRefresh: fxStale }, onToast);
       }
-      if (onToast) onToast(isEdit ? '已更新账目' : `已记一笔：${nextExp.category}`, 'ok');
+      if (onToast) {
+        const accSuffix = accountName ? ` · ${accountName}` : '';
+        onToast(isEdit ? `已更新账目${accSuffix}` : `已记一笔：${nextExp.category}${accSuffix}`, 'ok');
+      }
       return true;
     },
     removeExpense(exp, { onToast } = {}) {
       const idx = state.expenses.indexOf(exp);
       if (idx < 0) return false;
       state.expenses.splice(idx, 1);
+
+      if (exp.accountId) {
+        const aIdx = state.accounts.findIndex((a) => String(a.id || '') === String(exp.accountId));
+        if (aIdx >= 0) {
+          const acc = state.accounts[aIdx];
+          const aCur = String(acc.currency || 'JPY').toUpperCase() === 'CNY' ? 'CNY' : 'JPY';
+          const r = normalizeRate(exp.rateCnyToJpy || state.fx?.cnyToJpy);
+          const absVal = convertCurrency(exp.amount, exp.currency, aCur, r);
+          const reversal = exp.flow === 'in' ? -absVal : absVal;
+          const rawNext = Number(acc.balance || 0) + reversal;
+          const nextBal = aCur === 'JPY' ? Math.round(rawNext) : Math.round(rawNext * 100) / 100;
+          const updatedAcc = {
+            ...acc,
+            balance: nextBal,
+            updatedAt: formatLocalIso(new Date()),
+          };
+          state.accounts = state.accounts.map((a, i) => (i === aIdx ? updatedAcc : a));
+          if (!state.isDemo) {
+            enqueueSync('upsert_account', { account: updatedAcc }, {}, onToast);
+          }
+        }
+      }
+
       persistAll();
       notify();
 
@@ -1433,6 +1591,96 @@ export function createStore() {
       }
       if (onToast) onToast(`已删除账户：${acc.name}`, 'ok');
       return true;
+    },
+    saveQuota(input, { onToast } = {}) {
+      const provider = String(input.provider || '').trim();
+      const label = String(input.label || '').trim();
+      if (!provider || !label) return false;
+
+      const idx = state.quotas.findIndex(
+        (q) => (input.id && String(q.id || '') === String(input.id))
+          || (String(q.provider || '').toLowerCase() === provider.toLowerCase()
+            && String(q.label || '').toLowerCase() === label.toLowerCase()),
+      );
+      const isEdit = idx >= 0;
+      const existing = isEdit ? state.quotas[idx] : null;
+      const rawUsed = (input.used === '' || input.used === null || input.used === undefined) ? null : Number(input.used);
+      const rawLimit = (input.limit === '' || input.limit === null || input.limit === undefined) ? null : Number(input.limit);
+      const used = rawUsed !== null && Number.isFinite(rawUsed) ? rawUsed : null;
+      const limit = rawLimit !== null && Number.isFinite(rawLimit) ? rawLimit : null;
+
+      let pct = (input.percentUsed === '' || input.percentUsed === null || input.percentUsed === undefined)
+        ? null
+        : Number(input.percentUsed);
+      if (pct === null || !Number.isFinite(pct)) {
+        pct = used !== null && limit !== null && limit > 0 ? Math.round((used / limit) * 1000) / 10 : null;
+      } else {
+        pct = Math.round(pct * 10) / 10;
+      }
+
+      const slug = provider.toLowerCase().replace(/[^a-z0-9]+/g, '') || 'ai';
+      const nextQuota = {
+        id: input.id || (existing && existing.id) || `q_${slug}_${Date.now()}`,
+        provider,
+        label,
+        percentUsed: pct,
+        used,
+        limit,
+        unit: String(input.unit || 'percent').trim() || 'percent',
+        resetsAt: String(input.resetsAt || '').trim(),
+        snapshotAt: String(input.snapshotAt || formatLocalIso(new Date())).trim(),
+        note: String(input.note || '').trim(),
+      };
+
+      state.quotas = isEdit
+        ? state.quotas.map((q, i) => (i === idx ? nextQuota : q))
+        : state.quotas.concat(nextQuota);
+      persistAll();
+      notify();
+
+      if (!state.isDemo) {
+        enqueueSync('upsert_quota', { quota: nextQuota }, {}, onToast);
+      }
+      if (onToast) onToast(`已保存额度：${provider} · ${label}`, 'ok');
+      return true;
+    },
+    removeQuota(quota, { onToast } = {}) {
+      const idx = state.quotas.indexOf(quota);
+      if (idx < 0) return false;
+      state.quotas.splice(idx, 1);
+      persistAll();
+      notify();
+
+      if (!state.isDemo) {
+        enqueueSync('delete_quota', { quota: { ...quota } }, {}, onToast);
+      }
+      if (onToast) onToast(`已删除额度：${quota.label}`, 'ok');
+      return true;
+    },
+    toggleLayoutEdit(forceVal) {
+      state.layoutEditMode = typeof forceVal === 'boolean' ? forceVal : !state.layoutEditMode;
+      notify();
+    },
+    getCardOrder(tab) {
+      return normalizeTabOrder(tab, state.cardOrders?.[tab]);
+    },
+    moveCard(tab, cardId, delta) {
+      const cur = normalizeTabOrder(tab, state.cardOrders?.[tab]);
+      const idx = cur.indexOf(cardId);
+      const nextIdx = idx + delta;
+      if (idx < 0 || nextIdx < 0 || nextIdx >= cur.length) return false;
+      const swapped = cur.slice();
+      [swapped[idx], swapped[nextIdx]] = [swapped[nextIdx], swapped[idx]];
+      state.cardOrders = { ...state.cardOrders, [tab]: swapped };
+      saveCardOrders(state.cardOrders);
+      notify();
+      return true;
+    },
+    resetCardOrder(tab) {
+      const def = (DEFAULT_CARD_ORDERS[tab] || []).slice();
+      state.cardOrders = { ...state.cardOrders, [tab]: def };
+      saveCardOrders(state.cardOrders);
+      notify();
     },
   };
 }

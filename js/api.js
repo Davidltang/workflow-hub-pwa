@@ -132,10 +132,11 @@ export async function fetchSnapshot(cfg) {
     expenses: Array.isArray(data.expenses) ? data.expenses : [],
     budgets: Array.isArray(data.budgets) ? data.budgets : [],
     accounts: Array.isArray(data.accounts) ? data.accounts : [],
+    quotas: Array.isArray(data.ai_quota) ? data.ai_quota : [],
     fx: data.fx && typeof data.fx === 'object' ? data.fx : null,
     serverTime: String(data.serverTime || ''),
     // Snapshot keys the deployed Apps Script did not return (an older deployment)
-    missing: ['calendar_events', 'todos', 'routines', 'expenses', 'budgets', 'accounts'].filter((k) => !Array.isArray(data[k])),
+    missing: ['calendar_events', 'todos', 'routines', 'expenses', 'budgets', 'accounts', 'ai_quota'].filter((k) => !Array.isArray(data[k])),
     calendarError: String(data.calendar_error || data.calendarError || ''),
   };
 }
@@ -393,6 +394,8 @@ export function upsertExpense(cfg, expense) {
     category: expense.category || '其他',
     note: expense.note || '',
     source: expense.source || 'PWA',
+    accountId: expense.accountId || '',
+    accountName: expense.accountName || '',
   });
 }
 
@@ -438,6 +441,31 @@ export function deleteAccount(cfg, account) {
     action: 'delete_account',
     id: account.id || '',
     name: account.name || '',
+  });
+}
+
+export function upsertQuota(cfg, quota) {
+  return postHub(cfg, {
+    action: 'upsert_quota',
+    id: quota.id || '',
+    provider: quota.provider,
+    label: quota.label,
+    percentUsed: quota.percentUsed,
+    used: quota.used,
+    limit: quota.limit,
+    unit: quota.unit || 'percent',
+    resetsAt: quota.resetsAt || '',
+    snapshotAt: quota.snapshotAt || '',
+    note: quota.note || '',
+  });
+}
+
+export function deleteQuota(cfg, quota) {
+  return postHub(cfg, {
+    action: 'delete_quota',
+    id: quota.id || '',
+    provider: quota.provider || '',
+    label: quota.label || '',
   });
 }
 
