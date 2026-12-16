@@ -11,6 +11,7 @@ Mobile-first Progressive Web App (zero-build ES Modules + SVG + CSS) for Persona
 2. **日程 (`schedule`)**：
    - 类似 Apple / Google 日历的 0:00–24:00 时间网格，可切换 **3 天 / 周** 视图，前后翻页、一键回到今天；日程按时间块显示，重叠日程并排，顶部单独一行显示全天日程，红线标出当前时间。
    - 点日程块查看详情（时间、日历、地点、备注）；下方「日程列表」按天列出当前范围内的日程。
+   - 日程块按对应活动的颜色上色并标出活动名（与「记录」页 18 个活动同色），网格下方有图例。活动的认法：备注里有一行 `Activity: Study` 就用它；否则按标题关键词（class/homework → Study，lab/Research → Research，maimai → Maimai，lunch/dinner → Food，AEON/shopping → Chores，以及各活动的名字和中文别名）；都没有就是灰色 `Other`。
    - 点右上角「+ 日程」或直接点时间网格的空白处新建日程（可选全天、地点、备注）；点已有日程可编辑或删除，保存后直接写入 Google 主日历（重复日程只读）。
    - 数据来自 **Google 主日历**（Apps Script 里的 `Calendar.gs`，`?action=calendar`）+ **学校 Outlook ICS**（后端快照 `calendar_events`）。没装 `Calendar.gs` 时只显示快照里的日程，也不能新建。
 3. **待办 (`todo`)**：

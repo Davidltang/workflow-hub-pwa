@@ -1,4 +1,4 @@
-import { addDays, weekdayShort, ymd } from './presets.js';
+import { addDays, getActivityMeta, getAllActivities, weekdayShort, ymd } from './presets.js';
 
 export const HOUR_PX = 44;
 const MIN_VISUAL_MIN = 22; // shortest event height on the grid, in minutes
@@ -8,6 +8,108 @@ const CAL_META = {
   outlook: { label: 'Outlook', color: '#F59E0B' },
   other: { label: '日历', color: '#A78BFA' },
 };
+
+// Events whose activity can't be told get a neutral gray.
+export const OTHER_ACTIVITY = { name: 'Other', emoji: '•', color: '#94A3B8' };
+
+// Title keywords beyond each activity's own name and aliases (earliest match in the title wins).
+const TITLE_KEYWORDS = [
+  ['Study', ['class', 'homework', 'lecture', 'exam', 'course', 'assignment', '上课', '作业', '考试', '讲座']],
+  ['Research', ['lab', 'experiment', '实验室', '组会']],
+  ['Maimai', ['maimai', '舞萌']],
+  ['Food', ['lunch', 'dinner', 'breakfast', 'brunch', 'meal']],
+  ['Chores', ['aeon', 'shopping', 'grocery', 'groceries', 'supermarket', 'laundry', '购物', '买菜', '超市']],
+  ['Sleep', ['nap']],
+  ['Shower', ['bath']],
+  ['Walking', ['walk']],
+  ['Travel', ['flight', 'trip']],
+  ['Gaming', ['game']],
+  ['Watching', ['movie', 'film', 'anime']],
+];
+
+const ACTIVITY_LINE_RE = /^[ \t]*(?:activity|活动)[ \t]*[:：][ \t]*(.+?)[ \t]*$/im;
+const ASCII_RE = /^[\x20-\x7e]+$/;
+
+let keywordCache = { acts: null, matchers: [] };
+
+function escapeRe(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// Matchers are rebuilt whenever the activity registry changes (custom activities from the Sheet).
+function titleMatchers() {
+  const acts = getAllActivities();
+  if (keywordCache.acts === acts) return keywordCache.matchers;
+  const byName = new Map(acts.map((a) => [a.name.toLowerCase(), a]));
+  const pairs = [];
+  for (const act of acts) {
+    pairs.push([act, act.name]);
+    for (const alias of act.aliases || []) if ([...String(alias)].length >= 2) pairs.push([act, String(alias)]);
+  }
+  for (const [name, words] of TITLE_KEYWORDS) {
+    const act = byName.get(name.toLowerCase());
+    if (act) for (const w of words) pairs.push([act, w]);
+  }
+  const seen = new Set();
+  const matchers = [];
+  for (const [act, word] of pairs) {
+    const kw = word.trim().toLowerCase();
+    if (!kw || seen.has(kw)) continue;
+    seen.add(kw);
+    // ASCII words must stand alone ("lab" matches "Lab meeting", not "label"); plural -s/-es is allowed.
+    const re = ASCII_RE.test(kw) ? new RegExp(`(^|[^a-z0-9])(${escapeRe(kw)})(?:e?s)?(?=[^a-z0-9]|$)`, 'i') : null;
+    matchers.push({ act, kw, re });
+  }
+  keywordCache = { acts, matchers };
+  return matchers;
+}
+
+function activityInfo(act, source) {
+  return { name: act.name, emoji: act.emoji || '•', color: act.color, source };
+}
+
+/**
+ * Which time-log activity an event belongs to:
+ * 1. an "Activity: <name>" line in the description (names and aliases both work),
+ * 2. else the earliest keyword found in the title,
+ * 3. else "Other" (gray).
+ * source is 'note' | 'title' | 'none'.
+ */
+export function eventActivity(title, description) {
+  const line = ACTIVITY_LINE_RE.exec(String(description || ''));
+  if (line) {
+    const wanted = line[1].trim();
+    if (/^other$|^其他$/i.test(wanted)) return { ...OTHER_ACTIVITY, source: 'note' };
+    const meta = getActivityMeta(wanted);
+    if (meta) return activityInfo(meta, 'note');
+  }
+  const text = String(title || '');
+  const lower = text.toLowerCase();
+  let best = null;
+  for (const m of titleMatchers()) {
+    let pos = -1;
+    if (m.re) {
+      const hit = m.re.exec(text);
+      if (hit) pos = hit.index + hit[1].length;
+    } else {
+      pos = lower.indexOf(m.kw);
+    }
+    if (pos < 0) continue;
+    if (!best || pos < best.pos || (pos === best.pos && m.kw.length > best.len)) best = { pos, len: m.kw.length, act: m.act };
+  }
+  if (best) return activityInfo(best.act, 'title');
+  return { ...OTHER_ACTIVITY, source: 'none' };
+}
+
+// Activities shown in the given days, in the app's activity order, with Other last.
+export function activityLegend(events, days) {
+  const present = new Map();
+  for (const ev of eventsInRange(events, days)) {
+    if (!present.has(ev.activity)) present.set(ev.activity, { name: ev.activity, color: ev.color, emoji: ev.activityEmoji });
+  }
+  const order = new Map(getAllActivities().map((a, i) => [a.name, i]));
+  return [...present.values()].sort((a, b) => (order.get(a.name) ?? 999) - (order.get(b.name) ?? 999));
+}
 
 const DATE_ONLY_RE = /^(\d{4})-(\d{1,2})-(\d{1,2})$/;
 const NAIVE_RE = /^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?$/;
@@ -105,17 +207,24 @@ export function normalizeCalendarEvents(list) {
 
     const cal = calKeyOf(raw);
     const meta = CAL_META[cal.key];
+    const title = String(raw.title ?? raw.summary ?? raw.name ?? '').trim() || '(无标题)';
+    const description = String(raw.description || '').trim();
+    const act = eventActivity(title, description);
     events.push({
       id: String(raw.id || `ev_${idx}`),
-      title: String(raw.title ?? raw.summary ?? raw.name ?? '').trim() || '(无标题)',
+      title,
       start,
       end,
       allDay,
       calKey: cal.key,
       calLabel: cal.key === 'other' ? cal.name : meta.label,
-      color: meta.color,
+      calColor: meta.color,
+      activity: act.name,
+      activityEmoji: act.emoji,
+      activitySource: act.source,
+      color: act.color,
       location: String(raw.location || '').trim(),
-      description: String(raw.description || '').trim(),
+      description,
       recurring: isTruthyFlag(raw.recurring),
     });
   });
@@ -285,6 +394,7 @@ export function renderTimeGrid(container, { days, events, view = '3day', now = n
       list.slice(0, list.length > maxShown + 1 ? maxShown : list.length).forEach((ev) => {
         const chip = node('button', 'cal-chip', ev.title);
         chip.type = 'button';
+        chip.setAttribute('aria-label', `${ev.title}（${ev.activity}）`);
         chip.style.setProperty('--ev-c', ev.color);
         chip.addEventListener('click', tap(ev));
         cell.appendChild(chip);
@@ -327,21 +437,24 @@ export function renderTimeGrid(container, { days, events, view = '3day', now = n
       block.style.height = `${heightPx}px`;
       block.style.left = `calc(${(seg.col / seg.cols) * 100}% + 1px)`;
       block.style.width = `calc(${100 / seg.cols}% - 2px)`;
-      block.setAttribute('aria-label', `${ev.title} ${clock(ev.start)}–${clock(ev.end)}`);
+      block.setAttribute('aria-label', `${ev.title}（${ev.activity}）${clock(ev.start)}–${clock(ev.end)}`);
 
-      // Fit title / time / location to the block height so nothing is cut mid-line.
+      // Fit title / activity / time / location to the block height so nothing is cut mid-line.
+      // Priority: one title line, then the activity label, then the time, then more title lines.
       const titleLineH = compact ? 11.4 : 13.2;
       const metaLineH = compact ? 10.8 : 12;
-      const avail = heightPx - 4;
-      const showTime = avail >= titleLineH + metaLineH + 1;
-      const showLoc = !compact && Boolean(ev.location) && avail >= titleLineH * 2 + metaLineH * 2 + 2;
-      const titleLines = Math.max(
-        1,
-        Math.floor((avail - (showTime ? metaLineH + 1 : 0) - (showLoc ? metaLineH + 1 : 0)) / titleLineH),
-      );
+      let room = heightPx - 4 - titleLineH;
+      const showAct = room >= metaLineH + 1;
+      if (showAct) room -= metaLineH + 1;
+      const showTime = room >= metaLineH + 1;
+      if (showTime) room -= metaLineH + 1;
+      const showLoc = !compact && Boolean(ev.location) && room >= titleLineH + metaLineH + 1;
+      if (showLoc) room -= metaLineH + 1;
+      const titleLines = 1 + Math.max(0, Math.floor(room / titleLineH));
       const titleEl = node('span', 'cal-ev-title', ev.title);
       titleEl.style.setProperty('-webkit-line-clamp', String(titleLines));
       block.appendChild(titleEl);
+      if (showAct) block.appendChild(node('span', 'cal-ev-act', ev.activity));
       if (showTime) {
         const timeText = compact ? clock(ev.start) : `${clock(ev.start)}–${clock(ev.end)}`;
         block.appendChild(node('span', 'cal-ev-time', timeText));

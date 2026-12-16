@@ -1,5 +1,6 @@
 import { isConfigured, parseClaudeExportJson, testConnection } from './api.js';
 import {
+  activityLegend,
   calendarDays,
   clock,
   dateKeyOf,
@@ -885,11 +886,24 @@ function openEventSheet(ev) {
   eventTitle.textContent = ev.title;
   const rows = [el('p', 'event-when', formatEventWhen(ev))];
   const metaRow = el('div', 'event-meta-row');
-  metaRow.appendChild(el('span', `cal-pill ${ev.calKey}`, ev.calLabel));
+  const actPill = el('span', 'act-pill', `${ev.activityEmoji} ${ev.activity}`);
+  actPill.style.setProperty('--ev-c', ev.color);
+  metaRow.append(actPill, el('span', `cal-pill ${ev.calKey}`, ev.calLabel));
   if (ev.recurring) metaRow.appendChild(el('span', '', '🔁 重复日程'));
   if (ev.location) metaRow.appendChild(el('span', 'event-loc', `📍 ${ev.location}`));
   rows.push(metaRow);
   if (ev.description) rows.push(el('p', 'event-desc', ev.description));
+  if (ev.activitySource !== 'note') {
+    rows.push(
+      el(
+        'p',
+        'hint-note',
+        ev.activitySource === 'title'
+          ? `活动「${ev.activity}」是按标题自动识别的。想指定别的，在备注里加一行「Activity: Study」这样的文字。`
+          : '没从标题认出活动，所以显示为灰色 Other。在备注里加一行「Activity: Study」这样的文字就能指定。',
+      ),
+    );
+  }
   eventDetail.replaceChildren(...rows);
 
   const editable = canEditEvent(ev);
@@ -1069,6 +1083,17 @@ function renderScheduleView() {
 
   const gridBox = el('div', 'cal-box');
   calCard.appendChild(gridBox);
+  const legendItems = activityLegend(events, days);
+  if (legendItems.length) {
+    const legend = el('div', 'cal-legend');
+    legend.setAttribute('aria-label', '活动颜色');
+    for (const item of legendItems) {
+      const tag = el('span', 'cal-legend-item', item.name);
+      tag.style.setProperty('--ev-c', item.color);
+      legend.appendChild(tag);
+    }
+    calCard.appendChild(legend);
+  }
   frag.appendChild(calCard);
 
   // === Card 2: Agenda list for the visible range ===
@@ -1100,7 +1125,12 @@ function renderScheduleView() {
         }
         const bodyCol = el('div', 'sched-body');
         bodyCol.append(el('div', 'sched-title', ev.title));
-        if (ev.location) bodyCol.append(el('div', 'sched-loc', ev.location));
+        const metaLine = el('div', 'sched-loc');
+        const actTag = el('span', 'sched-act', ev.activity);
+        actTag.style.setProperty('--ev-c', ev.color);
+        metaLine.appendChild(actTag);
+        if (ev.location) metaLine.append(` · ${ev.location}`);
+        bodyCol.append(metaLine);
         row.append(timeCol, bodyCol, el('span', `cal-pill ${ev.calKey}`, ev.calLabel));
         row.addEventListener('click', () => openEventSheet(ev));
         list.appendChild(row);
