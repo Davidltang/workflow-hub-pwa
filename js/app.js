@@ -27,6 +27,7 @@ import {
   QUICK_DURATIONS,
   activityColor,
   activityEmoji,
+  addDays,
   agentColor,
   ago,
   canonicalActivity,
@@ -131,6 +132,21 @@ const editTime = document.getElementById('edit-time');
 const editMin = document.getElementById('edit-min');
 const editNote = document.getElementById('edit-note');
 const editDeleteBtn = document.getElementById('edit-delete-btn');
+
+// Edit Goal Bottom Sheet refs
+const goalBackdrop = document.getElementById('goal-backdrop');
+const goalSheet = document.getElementById('goal-sheet');
+const goalSheetClose = document.getElementById('goal-sheet-close');
+const goalEditForm = document.getElementById('goal-edit-form');
+const goalEditActivity = document.getElementById('goal-edit-activity');
+const goalEditActList = document.getElementById('goal-edit-act-list');
+const goalEditPeriod = document.getElementById('goal-edit-period');
+const goalEditKind = document.getElementById('goal-edit-kind');
+const goalEditMin = document.getElementById('goal-edit-min');
+const goalEditMinHint = document.getElementById('goal-edit-min-hint');
+const goalEditSince = document.getElementById('goal-edit-since');
+const goalEditDelete = document.getElementById('goal-edit-delete');
+const goalEditSave = document.getElementById('goal-edit-save');
 
 // Add / Manage Custom Activity Modal refs
 const actBackdrop = document.getElementById('act-backdrop');
@@ -350,6 +366,47 @@ function renderEditSheet() {
   editEntrySheet.hidden = false;
 }
 
+let editingGoal = null;
+
+function updateGoalMinHint() {
+  const mins = Math.round(Number(goalEditMin.value));
+  goalEditMinHint.textContent = Number.isFinite(mins) && mins > 0 ? `= ${dur(mins)}` : '';
+}
+
+function openGoalSheet(rawGoal) {
+  if (!rawGoal) return;
+  editingGoal = rawGoal;
+
+  goalEditActList.replaceChildren();
+  for (const a of getAllActivities()) {
+    const opt = document.createElement('option');
+    opt.value = a.name;
+    goalEditActList.appendChild(opt);
+  }
+
+  goalEditActivity.value = rawGoal.activity || '';
+  goalEditPeriod.value = rawGoal.period === 'week' ? 'week' : 'day';
+  goalEditKind.value = rawGoal.kind === 'max' ? 'max' : 'min';
+  goalEditMin.value = String(Math.round(Number(rawGoal.minutes) || 60));
+  goalEditSince.value = /^\d{4}-\d{2}-\d{2}$/.test(String(rawGoal.since || '')) ? String(rawGoal.since) : '';
+  updateGoalMinHint();
+
+  goalEditSave.disabled = false;
+  goalEditDelete.disabled = false;
+  goalEditDelete.dataset.armed = '';
+  goalEditDelete.classList.remove('armed');
+  goalEditDelete.textContent = '删除目标';
+
+  goalBackdrop.hidden = false;
+  goalSheet.hidden = false;
+}
+
+function closeGoalSheet() {
+  editingGoal = null;
+  goalBackdrop.hidden = true;
+  goalSheet.hidden = true;
+}
+
 function renderActivityModal() {
   const modal = state.activityModal;
   if (!modal.open) {
@@ -440,12 +497,246 @@ function renderActivityModal() {
   activityModal.hidden = false;
 }
 
+function bindDonutSwipe(slotEl, onPrev, onNext) {
+  let sx = 0;
+  let sy = 0;
+  let tracking = false;
+  slotEl.addEventListener('touchstart', (ev) => {
+    if (ev.touches.length !== 1) {
+      tracking = false;
+      return;
+    }
+    sx = ev.touches[0].clientX;
+    sy = ev.touches[0].clientY;
+    tracking = true;
+  }, { passive: true });
+  slotEl.addEventListener('touchend', (ev) => {
+    if (!tracking || !ev.changedTouches.length) return;
+    tracking = false;
+    const dx = ev.changedTouches[0].clientX - sx;
+    const dy = ev.changedTouches[0].clientY - sy;
+    if (Math.abs(dx) >= 32 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      if (dx < 0) onPrev();
+      else onNext();
+    }
+  }, { passive: true });
+}
+
+function buildDonutNav(labelText, offset, { prevAria, nextAria, resetAria, onPrev, onNext, onReset }) {
+  const nav = el('div', 'donut-nav');
+  const prevBtn = el('button', 'donut-nav-btn', '‹');
+  prevBtn.type = 'button';
+  prevBtn.setAttribute('aria-label', prevAria);
+  prevBtn.addEventListener('click', onPrev);
+
+  const lblBtn = el('button', `donut-nav-label${offset < 0 ? ' is-past' : ''}`, labelText);
+  lblBtn.type = 'button';
+  if (offset < 0) {
+    lblBtn.title = resetAria;
+    lblBtn.setAttribute('aria-label', resetAria);
+    lblBtn.addEventListener('click', onReset);
+  }
+
+  const nextBtn = el('button', 'donut-nav-btn', '›');
+  nextBtn.type = 'button';
+  nextBtn.disabled = offset >= 0;
+  nextBtn.setAttribute('aria-label', nextAria);
+  nextBtn.addEventListener('click', onNext);
+
+  nav.append(prevBtn, lblBtn, nextBtn);
+  return nav;
+}
+
+function buildGoalSwipeRow(g, origGoal, swipeCtrl) {
+  const ACTION_W = 116;
+  const wrap = el('div', 'goal-swipe-wrap');
+
+  const actions = el('div', 'goal-swipe-actions');
+  const editSwipeBtn = el('button', 'goal-swipe-btn edit', '编辑');
+  editSwipeBtn.type = 'button';
+  const delSwipeBtn = el('button', 'goal-swipe-btn del', '删除');
+  delSwipeBtn.type = 'button';
+  actions.append(editSwipeBtn, delSwipeBtn);
+
+  const card = el('div', 'goal-item goal-swipe-card');
+  const top = el('div', 'goal-top');
+  const actWrap = el('div', 'goal-act');
+  actWrap.append(
+    el('span', '', `${activityEmoji(g.activity)} ${g.activity}`),
+    el('span', 'goal-rule', `${g.period === 'week' ? '每周' : '每天'}${g.kind === 'max' ? '最多' : '至少'} ${g.targetDur}`),
+  );
+  const badge = el(
+    'span',
+    g.kind === 'max' ? (g.met ? 'badge ok' : 'badge bad') : (g.met ? 'badge ok' : 'badge'),
+    g.kind === 'max' ? (g.met ? '未超标' : '已超出') : (g.met ? '已达成' : '进行中'),
+  );
+  top.append(actWrap, badge);
+
+  const bar = el('div', 'prog-track');
+  const fill = el('i', 'prog-fill');
+  fill.style.width = `${Math.min(100, g.pct)}%`;
+  fill.style.background = g.kind === 'max'
+    ? (g.met ? activityColor(g.activity) : 'var(--bad)')
+    : (g.met ? 'var(--ok)' : activityColor(g.activity));
+  bar.appendChild(fill);
+
+  const foot = el('div', 'goal-foot');
+  foot.append(
+    el(
+      'span',
+      '',
+      `${g.period === 'week' ? '本周' : '今天'} ${g.doneDur} · ${
+        g.kind === 'max'
+          ? (g.met ? `还剩 ${g.gap}` : `超出 ${g.gap}`)
+          : (g.met ? '已达成' : `还差 ${g.gap}`)
+      }`,
+    ),
+    el('span', 'goal-streak', g.streak > 0 ? `🔥 连续 ${g.streak} ${g.period === 'week' ? '周' : '天'}` : ''),
+  );
+  card.append(top, bar, foot);
+  wrap.append(actions, card);
+
+  let opened = false;
+  const setSlide = (tx) => {
+    card.classList.remove('dragging');
+    card.style.transform = tx ? `translateX(${tx}px)` : '';
+    opened = tx <= -ACTION_W / 2;
+    wrap.classList.toggle('is-open', opened);
+  };
+
+  editSwipeBtn.addEventListener('click', () => {
+    setSlide(0);
+    swipeCtrl.clearIf(wrap);
+    if (origGoal) openGoalSheet(origGoal);
+  });
+  delSwipeBtn.addEventListener('click', () => {
+    if (!origGoal) return;
+    armDeleteButton(delSwipeBtn, () => store.removeGoal(origGoal, { onToast: showToast }));
+  });
+
+  // Long-press (~420ms) opens edit sheet directly (cancelled on any scroll/drag > 10px)
+  let lpTimer = 0;
+  let glowTimer = 0;
+  let lpX = 0;
+  let lpY = 0;
+  let longPressed = false;
+  const clearPress = () => {
+    clearTimeout(lpTimer);
+    clearTimeout(glowTimer);
+    card.classList.remove('pressing');
+  };
+
+  card.addEventListener('pointerdown', (ev) => {
+    if (ev.button && ev.button !== 0) return;
+    longPressed = false;
+    lpX = ev.clientX;
+    lpY = ev.clientY;
+    glowTimer = setTimeout(() => card.classList.add('pressing'), 80);
+    lpTimer = setTimeout(() => {
+      longPressed = true;
+      clearPress();
+      swipeCtrl.closeAll();
+      if (navigator.vibrate) navigator.vibrate(12);
+      if (origGoal) openGoalSheet(origGoal);
+    }, 420);
+  });
+  card.addEventListener('pointermove', (ev) => {
+    if (Math.hypot(ev.clientX - lpX, ev.clientY - lpY) > 10) clearPress();
+  });
+  card.addEventListener('pointerup', clearPress);
+  card.addEventListener('pointercancel', clearPress);
+  card.addEventListener('contextmenu', (ev) => {
+    ev.preventDefault();
+    if (!longPressed && goalSheet.hidden && origGoal) {
+      swipeCtrl.closeAll();
+      openGoalSheet(origGoal);
+    }
+  });
+
+  // Horizontal swipe: left reveals Edit/Delete tray; right swipe on closed card opens Edit directly
+  let sx = 0;
+  let sy = 0;
+  let baseTx = 0;
+  let swipeMode = '';
+  let lastDx = 0;
+
+  card.addEventListener('touchstart', (ev) => {
+    if (ev.touches.length !== 1) return;
+    sx = ev.touches[0].clientX;
+    sy = ev.touches[0].clientY;
+    baseTx = opened ? -ACTION_W : 0;
+    swipeMode = '';
+    lastDx = 0;
+  }, { passive: true });
+
+  card.addEventListener('touchmove', (ev) => {
+    if (ev.touches.length !== 1) return;
+    const dx = ev.touches[0].clientX - sx;
+    const dy = ev.touches[0].clientY - sy;
+    if (!swipeMode) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      if (Math.abs(dx) > Math.abs(dy) * 1.2) {
+        swipeMode = 'h';
+        clearPress();
+        swipeCtrl.closeOthers(wrap);
+      } else {
+        swipeMode = 'v';
+        clearPress();
+        return;
+      }
+    }
+    if (swipeMode !== 'h') return;
+    ev.preventDefault();
+    lastDx = dx;
+    const clamped = Math.max(-ACTION_W, Math.min(48, baseTx + dx));
+    card.classList.add('dragging');
+    card.style.transform = clamped ? `translateX(${clamped}px)` : '';
+  }, { passive: false });
+
+  const finishSwipe = () => {
+    if (swipeMode !== 'h') return;
+    swipeMode = '';
+    if (baseTx === 0 && lastDx >= 46) {
+      setSlide(0);
+      if (origGoal) openGoalSheet(origGoal);
+      return;
+    }
+    const finalTx = baseTx + lastDx;
+    if (finalTx <= -44) {
+      setSlide(-ACTION_W);
+      swipeCtrl.setOpen(setSlide, wrap);
+    } else {
+      setSlide(0);
+      swipeCtrl.clearIf(wrap);
+    }
+  };
+  card.addEventListener('touchend', finishSwipe, { passive: true });
+  card.addEventListener('touchcancel', finishSwipe, { passive: true });
+
+  card.addEventListener('click', () => {
+    if (longPressed) {
+      longPressed = false;
+      return;
+    }
+    if (opened) {
+      setSlide(0);
+      swipeCtrl.clearIf(wrap);
+    }
+  });
+
+  return wrap;
+}
+
 function renderLogView() {
-  const todayStr = ymd(new Date());
-  const split = computeTimeSplit(state.entries);
-  const total = computeTimeTotal(split);
-  const todayTotal = split.day.reduce((s, r) => s + r.minutes, 0);
-  const goals = computeGoalProgress(state.entries, state.goals);
+  const nowDate = new Date();
+  const todayStr = ymd(nowDate);
+  const donutOpts = { dayOffset: state.donutDayOffset, weekOffset: state.donutWeekOffset };
+  const split = computeTimeSplit(state.entries, nowDate, donutOpts);
+  const total = computeTimeTotal(split, nowDate, donutOpts);
+  const todayTotal = state.entries
+    .filter((e) => e.date === todayStr)
+    .reduce((s, e) => s + (Number(e.minutes) || 0), 0);
+  const goals = computeGoalProgress(state.entries, state.goals, nowDate);
   const groupedCats = getActivitiesByCategory();
 
   const frag = document.createDocumentFragment();
@@ -656,23 +947,63 @@ function renderLogView() {
   logCard.appendChild(recentWrap);
   frag.appendChild(logCard);
 
-  // === Card 2: Today & This Week Donuts (sorted by category) ===
+  // === Card 2: Swipeable Day & Week Donuts (sorted by category) ===
+  const t0 = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate());
+  const dayDate = addDays(t0, state.donutDayOffset);
+  const dayYmd = ymd(dayDate);
+  const dayShortTitle = state.donutDayOffset === 0 ? '今天' : state.donutDayOffset === -1 ? '昨天' : md(dayYmd);
+  const dayNavLabel = state.donutDayOffset === 0 ? '今天' : state.donutDayOffset === -1 ? '昨天' : `${md(dayYmd)} ${weekdayShort(dayDate)}`;
+
+  const thisMon = addDays(t0, -((t0.getDay() + 6) % 7));
+  const weekMon = addDays(thisMon, state.donutWeekOffset * 7);
+  const weekSun = addDays(weekMon, 6);
+  const weekShortTitle = state.donutWeekOffset === 0 ? '本周' : state.donutWeekOffset === -1 ? '上周' : '该周';
+  const weekNavLabel = state.donutWeekOffset === 0 ? '本周' : state.donutWeekOffset === -1 ? '上周' : `${md(ymd(weekMon))}–${md(ymd(weekSun))}`;
+
   const pieCard = el('section', 'card');
   const pieHead = el('div', 'card-head');
   pieHead.append(
     el('h2', 'card-title', '时间分配'),
-    el('span', 'card-sub', '按分类排序 · 今天 24h / 本周 168h'),
+    el('span', 'card-sub', '左滑切换日期 · 按分类排序'),
   );
   pieCard.appendChild(pieHead);
 
   const donutsRow = el('div', 'donuts-grid');
   const daySlot = el('div', 'donut-slot');
+  const dayStage = el('div', 'donut-stage');
+  daySlot.append(
+    buildDonutNav(dayNavLabel, state.donutDayOffset, {
+      prevAria: '查看前一天',
+      nextAria: '查看后一天',
+      resetAria: '回到今天',
+      onPrev: () => store.shiftDonutDay(-1),
+      onNext: () => store.shiftDonutDay(1),
+      onReset: () => store.resetDonutDay(),
+    }),
+    dayStage,
+  );
+  bindDonutSwipe(daySlot, () => store.shiftDonutDay(-1), () => store.shiftDonutDay(1));
+
   const weekSlot = el('div', 'donut-slot');
+  const weekStage = el('div', 'donut-stage');
+  weekSlot.append(
+    buildDonutNav(weekNavLabel, state.donutWeekOffset, {
+      prevAria: '查看上一周',
+      nextAria: '查看下一周',
+      resetAria: '回到本周',
+      onPrev: () => store.shiftDonutWeek(-1),
+      onNext: () => store.shiftDonutWeek(1),
+      onReset: () => store.resetDonutWeek(),
+    }),
+    weekStage,
+  );
+  bindDonutSwipe(weekSlot, () => store.shiftDonutWeek(-1), () => store.shiftDonutWeek(1));
+
   donutsRow.append(daySlot, weekSlot);
   pieCard.appendChild(donutsRow);
 
-  renderDonut(daySlot, { title: '今天', span: 'day', items: split.day, total: total.day });
-  renderDonut(weekSlot, { title: '本周', span: 'week', items: split.week, total: total.week });
+  renderDonut(dayStage, { title: dayShortTitle, span: 'day', items: split.day, total: total.day });
+  renderDonut(weekStage, { title: weekShortTitle, span: 'week', items: split.week, total: total.week });
 
   // Collapsible quick breakdown inside Card 2
   const bdDetails = document.createElement('details');
@@ -680,12 +1011,12 @@ function renderLogView() {
   bdDetails.open = breakdownOpen;
   bdDetails.addEventListener('toggle', () => { breakdownOpen = bdDetails.open; });
   const bdSum = document.createElement('summary');
-  bdSum.textContent = '查看今日明细';
+  bdSum.textContent = `查看${dayShortTitle}明细`;
   bdDetails.appendChild(bdSum);
 
   const bdList = el('ul', 'breakdown-list mt-sm');
   if (!split.day.length) {
-    bdList.appendChild(el('li', 'empty-msg', '今天还没有记录。'));
+    bdList.appendChild(el('li', 'empty-msg', `${dayShortTitle}还没有记录。`));
   } else {
     for (const item of split.day) {
       const li = el('li', 'bd-row');
@@ -712,7 +1043,7 @@ function renderLogView() {
   const goalHead = el('div', 'card-head');
   goalHead.append(
     el('h2', 'card-title', '目标进度'),
-    el('span', 'card-sub', `${goals.filter((g) => g.met).length}/${goals.length} 已达标`),
+    el('span', 'card-sub', `${goals.filter((g) => g.met).length}/${goals.length} 已达标 · 滑动或长按修改`),
   );
   goalCard.appendChild(goalHead);
 
@@ -720,53 +1051,37 @@ function renderLogView() {
     goalCard.appendChild(el('p', 'empty-msg', '还没有目标，点下方「+ 添加目标」创建。'));
   } else {
     const goalsList = el('div', 'goals-list');
+    let openResetFn = null;
+    let openWrap = null;
+    const swipeCtrl = {
+      setOpen(resetFn, wrap) {
+        if (openWrap && openWrap !== wrap && openResetFn) openResetFn(0);
+        openResetFn = resetFn;
+        openWrap = wrap;
+      },
+      closeOthers(wrap) {
+        if (openWrap && openWrap !== wrap && openResetFn) {
+          openResetFn(0);
+          openResetFn = null;
+          openWrap = null;
+        }
+      },
+      closeAll() {
+        if (openResetFn) openResetFn(0);
+        openResetFn = null;
+        openWrap = null;
+      },
+      clearIf(wrap) {
+        if (openWrap === wrap) {
+          openResetFn = null;
+          openWrap = null;
+        }
+      },
+    };
     for (const g of goals) {
       const origGoal = state.goals.find((raw) => String(raw.id || '') === g.id)
         || state.goals.find((raw) => raw.activity.toLowerCase() === g.activity.toLowerCase() && raw.period === g.period && raw.kind === g.kind);
-
-      const box = el('div', 'goal-item');
-      const top = el('div', 'goal-top');
-      const actWrap = el('div', 'goal-act');
-      actWrap.append(
-        el('span', '', `${activityEmoji(g.activity)} ${g.activity}`),
-        el('span', 'goal-rule', `${g.period === 'week' ? '每周' : '每天'}${g.kind === 'max' ? '最多' : '至少'} ${g.targetDur}`),
-      );
-      const badge = el(
-        'span',
-        g.kind === 'max' ? (g.met ? 'badge ok' : 'badge bad') : (g.met ? 'badge ok' : 'badge'),
-        g.kind === 'max' ? (g.met ? '未超标' : '已超出') : (g.met ? '已达成' : '进行中'),
-      );
-      const delBtn = el('button', 'del-btn', '删除');
-      delBtn.type = 'button';
-      delBtn.addEventListener('click', () => {
-        if (!origGoal) return;
-        armDeleteButton(delBtn, () => store.removeGoal(origGoal, { onToast: showToast }));
-      });
-      top.append(actWrap, badge, delBtn);
-
-      const bar = el('div', 'prog-track');
-      const fill = el('i', 'prog-fill');
-      fill.style.width = `${Math.min(100, g.pct)}%`;
-      fill.style.background = g.kind === 'max'
-        ? (g.met ? activityColor(g.activity) : 'var(--bad)')
-        : (g.met ? 'var(--ok)' : activityColor(g.activity));
-      bar.appendChild(fill);
-
-      const foot = el('div', 'goal-foot');
-      foot.append(
-        el(
-          'span',
-          '',
-          `${g.period === 'week' ? '本周' : '今天'} ${g.doneDur} · ${
-            g.kind === 'max'
-              ? (g.met ? `还剩 ${g.gap}` : `超出 ${g.gap}`)
-              : (g.met ? '已达成' : `还差 ${g.gap}`)
-          }`,
-        ),
-        el('span', 'goal-streak', g.streak > 0 ? `🔥 连续 ${g.streak} ${g.period === 'week' ? '周' : '天'}` : ''),
-      );
-      box.append(top, bar, foot);
-      goalsList.appendChild(box);
+      goalsList.appendChild(buildGoalSwipeRow(g, origGoal, swipeCtrl));
     }
     goalCard.appendChild(goalsList);
   }
@@ -1968,6 +2283,49 @@ editDeleteBtn.addEventListener('click', () => {
     store.closeEditEntry();
     await store.removeTimeEntry(entry, { onToast: showToast });
   });
+});
+
+// Edit Goal Bottom Sheet listeners
+goalSheetClose.addEventListener('click', closeGoalSheet);
+goalBackdrop.addEventListener('click', closeGoalSheet);
+goalEditMin.addEventListener('input', updateGoalMinHint);
+
+goalEditForm.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  if (!editingGoal) return;
+  const actNameVal = canonicalActivity(goalEditActivity.value);
+  const mins = Math.round(Number(goalEditMin.value));
+  if (!actNameVal || !Number.isFinite(mins) || mins <= 0 || mins > 10080) {
+    showToast('请填写活动名称和 1–10080 之间的分钟数', 'bad');
+    return;
+  }
+  goalEditSave.disabled = true;
+  const ok = await store.saveGoal(
+    {
+      id: editingGoal.id,
+      activity: actNameVal,
+      period: goalEditPeriod.value,
+      kind: goalEditKind.value,
+      minutes: mins,
+      since: goalEditSince.value || editingGoal.since || ymd(new Date()),
+    },
+    { onToast: showToast },
+  );
+  goalEditSave.disabled = false;
+  if (ok) closeGoalSheet();
+});
+
+goalEditDelete.addEventListener('click', () => {
+  const target = editingGoal;
+  if (!target) return;
+  armDeleteButton(goalEditDelete, async () => {
+    const ok = await store.removeGoal(target, { onToast: showToast });
+    if (ok) closeGoalSheet();
+  });
+});
+
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && !goalSheet.hidden) closeGoalSheet();
 });
 
 // Custom Activity Modal listeners

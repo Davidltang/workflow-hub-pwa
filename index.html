@@ -179,6 +179,53 @@
     </form>
   </div>
 
+  <!-- Edit Goal Bottom Sheet -->
+  <div class="sheet-backdrop" id="goal-backdrop" hidden></div>
+  <div class="bottom-sheet" id="goal-sheet" role="dialog" aria-modal="true" aria-labelledby="goal-sheet-title" hidden>
+    <div class="sheet-handle"></div>
+    <div class="sheet-head">
+      <h2 class="sheet-title" id="goal-sheet-title">修改目标</h2>
+      <button type="button" class="icon-btn sm" id="goal-sheet-close" aria-label="关闭">✕</button>
+    </div>
+    <form class="modal-body" id="goal-edit-form" autocomplete="off">
+      <div>
+        <label class="field-label" for="goal-edit-activity">活动</label>
+        <input type="text" id="goal-edit-activity" class="field-input" list="goal-edit-act-list" placeholder="如：Research、Sleep" required>
+        <datalist id="goal-edit-act-list"></datalist>
+      </div>
+      <div class="sheet-datetime-row">
+        <div>
+          <label class="field-label" for="goal-edit-period">周期</label>
+          <select id="goal-edit-period" class="field-input">
+            <option value="day">每天</option>
+            <option value="week">每周</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-label" for="goal-edit-kind">类型</label>
+          <select id="goal-edit-kind" class="field-input">
+            <option value="min">至少</option>
+            <option value="max">最多</option>
+          </select>
+        </div>
+      </div>
+      <div class="sheet-datetime-row">
+        <div>
+          <label class="field-label" for="goal-edit-min">目标分钟 <span class="goal-min-hint" id="goal-edit-min-hint"></span></label>
+          <input type="number" id="goal-edit-min" class="field-input num" min="1" max="10080" step="1" inputmode="numeric" required>
+        </div>
+        <div>
+          <label class="field-label" for="goal-edit-since">统计起始日</label>
+          <input type="date" id="goal-edit-since" class="field-input">
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn danger-outline" id="goal-edit-delete">删除目标</button>
+        <button type="submit" class="btn primary" id="goal-edit-save">保存修改</button>
+      </div>
+    </form>
+  </div>
+
   <!-- Calendar Event Detail Bottom Sheet -->
   <div class="sheet-backdrop" id="event-backdrop" hidden></div>
   <div class="bottom-sheet" id="event-sheet" role="dialog" aria-modal="true" aria-labelledby="event-title" hidden>

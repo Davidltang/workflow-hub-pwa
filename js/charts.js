@@ -83,6 +83,7 @@ export function renderDonut(container, { title, span, items, total }) {
   tip.className = 'chart-tip';
   tip.hidden = true;
   let hideTimer = 0;
+  let swipeStartX = null;
 
   const svg = svgEl('svg', {
     class: 'donut-svg',
@@ -90,6 +91,18 @@ export function renderDonut(container, { title, span, items, total }) {
     role: 'img',
     'aria-label': `${title}${span === 'day' ? '24小时' : '168小时'}时间分配`,
   });
+  fig.addEventListener('pointerdown', (ev) => {
+    swipeStartX = ev.clientX;
+  });
+  fig.addEventListener('pointermove', (ev) => {
+    if (swipeStartX !== null && Math.abs(ev.clientX - swipeStartX) > 10) {
+      clearTimeout(hideTimer);
+      tip.hidden = true;
+    }
+  });
+  const resetSwipeStart = () => { swipeStartX = null; };
+  fig.addEventListener('pointerup', resetSwipeStart);
+  fig.addEventListener('pointercancel', resetSwipeStart);
 
   const totalSum = slices.reduce((s, d) => s + Math.max(0, d.v), 0) || P;
   const padAngle = slices.filter((s) => s.v > 0).length > 1 ? 0.018 : 0;

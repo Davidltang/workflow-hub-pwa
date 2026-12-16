@@ -660,7 +660,69 @@ html, body {
   gap: 10px;
 }
 
-.donut-slot { min-width: 0; }
+.donut-slot {
+  min-width: 0;
+  touch-action: pan-y;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.donut-nav {
+  width: 100%;
+  max-width: 184px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+}
+
+.donut-nav-btn {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+
+.donut-nav-btn:hover:not(:disabled) {
+  border-color: var(--line);
+  color: var(--fg);
+}
+
+.donut-nav-btn:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+.donut-nav-label {
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  padding: 2px 6px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.donut-nav-label.is-past {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.donut-stage { width: 100%; }
+
 .donut-fig { margin: 0; position: relative; display: flex; justify-content: center; }
 
 .donut-svg {
@@ -771,6 +833,71 @@ html, body {
 }
 
 .goal-item:last-child { border-bottom: 0; }
+
+.goal-swipe-wrap {
+  position: relative;
+  overflow: hidden;
+  border-bottom: 1px solid var(--line);
+}
+
+.goal-swipe-wrap:last-child { border-bottom: 0; }
+
+.goal-swipe-actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 116px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.goal-swipe-btn {
+  border: 0;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #fff;
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+.goal-swipe-btn.edit {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.goal-swipe-btn.del {
+  background: color-mix(in srgb, var(--bad) 85%, #000);
+}
+
+.goal-swipe-btn.del.armed {
+  background: var(--bad);
+}
+
+.goal-swipe-card {
+  position: relative;
+  z-index: 1;
+  background: var(--card);
+  border-bottom: 0;
+  transition: transform 0.2s ease, background 0.15s ease;
+  touch-action: pan-y;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.goal-swipe-card.dragging { transition: none; }
+
+.goal-swipe-card.pressing {
+  background: color-mix(in srgb, var(--accent) 10%, var(--card));
+}
+
+.goal-min-hint {
+  font-weight: 500;
+  color: var(--accent);
+  margin-left: 6px;
+}
 
 .goal-top { display: flex; align-items: center; gap: 8px; }
 

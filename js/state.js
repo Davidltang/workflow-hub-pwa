@@ -172,6 +172,8 @@ export function createStore() {
     tab: 'log', // 'log' | 'schedule' | 'todo' | 'agents' | 'stats'
     selectedDate: ymd(new Date()),
     recentScope: 'today', // 'today' | 'all'
+    donutDayOffset: 0, // 0 = today, -1 = yesterday, ...
+    donutWeekOffset: 0, // 0 = this week, -1 = last week, ...
     calView: loadCalView(), // '3day' | 'week'
     calAnchor: ymd(new Date()),
     todoFilter: 'open', // 'open' | 'done'
@@ -379,6 +381,32 @@ export function createStore() {
     setHeatmapActivity(act) {
       state.heatmapActivity = act || 'Research';
       notify();
+    },
+    shiftDonutDay(delta) {
+      const next = Math.min(0, state.donutDayOffset + delta);
+      if (next !== state.donutDayOffset) {
+        state.donutDayOffset = next;
+        notify();
+      }
+    },
+    resetDonutDay() {
+      if (state.donutDayOffset !== 0) {
+        state.donutDayOffset = 0;
+        notify();
+      }
+    },
+    shiftDonutWeek(delta) {
+      const next = Math.min(0, state.donutWeekOffset + delta);
+      if (next !== state.donutWeekOffset) {
+        state.donutWeekOffset = next;
+        notify();
+      }
+    },
+    resetDonutWeek() {
+      if (state.donutWeekOffset !== 0) {
+        state.donutWeekOffset = 0;
+        notify();
+      }
     },
     openSheet(activity, prefillNote = '') {
       state.activeSheetActivity = activity;
@@ -599,29 +627,48 @@ export function createStore() {
       }
     },
     async saveGoal(goalInput, { onToast } = {}) {
-      const newGoal = {
-        id: goalInput.id || `g_${Date.now()}`,
+      const prevGoals = state.goals.map((g) => ({ ...g }));
+      const period = goalInput.period === 'week' ? 'week' : 'day';
+      const kind = goalInput.kind === 'max' ? 'max' : 'min';
+      const actLower = String(goalInput.activity || '').trim().toLowerCase();
+      let existingIdx = goalInput.id
+        ? state.goals.findIndex((g) => String(g.id || '') === String(goalInput.id))
+        : -1;
+      if (existingIdx < 0 && !goalInput.id) {
+        existingIdx = state.goals.findIndex(
+          (g) => String(g.activity || '').trim().toLowerCase() === actLower && g.period === period && g.kind === kind,
+        );
+      }
+      const isEdit = existingIdx >= 0;
+      const existing = isEdit ? state.goals[existingIdx] : null;
+      const nextGoal = {
+        id: goalInput.id || (existing && existing.id) || `g_${Date.now()}`,
         activity: goalInput.activity,
-        period: goalInput.period === 'week' ? 'week' : 'day',
-        kind: goalInput.kind === 'max' ? 'max' : 'min',
+        period,
+        kind,
         minutes: Math.round(Number(goalInput.minutes)),
-        since: goalInput.since || ymd(new Date()),
+        since: goalInput.since || (existing && existing.since) || ymd(new Date()),
       };
-      const prevGoals = state.goals.slice();
-      state.goals = state.goals.concat(newGoal);
+
+      if (isEdit) {
+        state.goals = state.goals.map((g, idx) => (idx === existingIdx ? nextGoal : g));
+      } else {
+        state.goals = state.goals.concat(nextGoal);
+      }
       persistDemoIfNeeded(state);
       notify();
 
+      const doneMsg = isEdit ? `已更新目标：${nextGoal.activity}` : `已添加目标：${nextGoal.activity}`;
       if (state.isDemo) {
-        if (onToast) onToast(`已添加目标：${newGoal.activity}`, 'ok');
+        if (onToast) onToast(doneMsg, 'ok');
         return true;
       }
 
       try {
-        const res = await upsertGoal(state.config, newGoal);
-        if (res.goal && res.goal.id) newGoal.id = res.goal.id;
+        const res = await upsertGoal(state.config, nextGoal);
+        if (res.goal && res.goal.id) nextGoal.id = res.goal.id;
         notify();
-        if (onToast) onToast(`已添加目标：${newGoal.activity}`, 'ok');
+        if (onToast) onToast(doneMsg, 'ok');
         return true;
       } catch (err) {
         state.goals = prevGoals;

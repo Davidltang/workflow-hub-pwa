@@ -1,6 +1,6 @@
 export const DEFAULT_CATEGORIES = [
-  { id: 'work', label: 'Work', zh: '工作', color: '#F59E0B' },
   { id: 'life', label: 'Life', zh: '生活', color: '#3B82F6' },
+  { id: 'work', label: 'Work', zh: '工作', color: '#F59E0B' },
   { id: 'joy', label: 'Joy', zh: '娱乐', color: '#F43F5E' },
   { id: 'travel', label: 'Travel', zh: '出行', color: '#10B981' },
 ];

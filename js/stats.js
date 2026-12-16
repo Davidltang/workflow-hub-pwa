@@ -9,18 +9,25 @@ import {
   ymd,
 } from './presets.js';
 
-export function computeTimeSplit(entries, now = new Date()) {
+export function computeTimeSplit(entries, now = new Date(), { dayOffset = 0, weekOffset = 0 } = {}) {
+  const safeDayOff = Math.min(0, Math.trunc(Number(dayOffset) || 0));
+  const safeWeekOff = Math.min(0, Math.trunc(Number(weekOffset) || 0));
   const t0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const mon = addDays(t0, -((t0.getDay() + 6) % 7));
-  const from = { day: ymd(t0), week: ymd(mon) };
-  const to = ymd(t0);
+  const targetDay = addDays(t0, safeDayOff);
+  const thisMon = addDays(t0, -((t0.getDay() + 6) % 7));
+  const targetMon = addDays(thisMon, safeWeekOff * 7);
+  const targetWeekEnd = safeWeekOff === 0 ? t0 : addDays(targetMon, 6);
+  const range = {
+    day: { from: ymd(targetDay), to: ymd(targetDay) },
+    week: { from: ymd(targetMon), to: ymd(targetWeekEnd) },
+  };
   const periods = { day: 1440, week: 10080 };
   const result = { day: [], week: [] };
 
   for (const span of ['day', 'week']) {
     const by = new Map();
     for (const e of entries) {
-      if (!e || !e.date || e.date < from[span] || e.date > to) continue;
+      if (!e || !e.date || e.date < range[span].from || e.date > range[span].to) continue;
       const key = e.activity.toLowerCase();
       const cur = by.get(key) || { activity: e.activity, minutes: 0, category: activityCategory(e.activity) };
       cur.minutes += Number(e.minutes) || 0;
@@ -46,10 +53,13 @@ export function computeTimeSplit(entries, now = new Date()) {
   return result;
 }
 
-export function computeTimeTotal(split, now = new Date()) {
+export function computeTimeTotal(split, now = new Date(), { dayOffset = 0, weekOffset = 0 } = {}) {
+  const safeDayOff = Math.min(0, Math.trunc(Number(dayOffset) || 0));
+  const safeWeekOff = Math.min(0, Math.trunc(Number(weekOffset) || 0));
   const t0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const dayGone = Math.max(0, Math.round((now - t0) / 60000));
-  const weekGone = dayGone + 1440 * ((t0.getDay() + 6) % 7);
+  const elapsedToday = Math.max(0, Math.round((now - t0) / 60000));
+  const dayGone = safeDayOff < 0 ? 1440 : elapsedToday;
+  const weekGone = safeWeekOff < 0 ? 10080 : (elapsedToday + 1440 * ((t0.getDay() + 6) % 7));
 
   const out = {};
   for (const span of ['day', 'week']) {
