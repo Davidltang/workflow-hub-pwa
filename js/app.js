@@ -202,6 +202,22 @@ const bdgConvHint = document.getElementById('bdg-conv-hint');
 const bdgDeleteBtn = document.getElementById('bdg-delete-btn');
 const bdgSaveBtn = document.getElementById('bdg-save-btn');
 
+// Balance Transfer (余额转换) Sheet refs
+const transferBackdrop = document.getElementById('transfer-backdrop');
+const transferSheet = document.getElementById('transfer-sheet');
+const xferClose = document.getElementById('xfer-close');
+const xferForm = document.getElementById('xfer-form');
+const xferFromGrid = document.getElementById('xfer-from-grid');
+const xferToGrid = document.getElementById('xfer-to-grid');
+const xferFromAmt = document.getElementById('xfer-from-amt');
+const xferToAmt = document.getElementById('xfer-to-amt');
+const xferFromCur = document.getElementById('xfer-from-cur');
+const xferToCur = document.getElementById('xfer-to-cur');
+const xferToRow = document.getElementById('xfer-to-row');
+const xferSwap = document.getElementById('xfer-swap');
+const xferHint = document.getElementById('xfer-hint');
+const xferSave = document.getElementById('xfer-save');
+
 // Account Balance Sheet refs
 const accountBackdrop = document.getElementById('account-backdrop');
 const accountSheet = document.getElementById('account-sheet');
@@ -729,6 +745,93 @@ function closeBudgetSheet() {
   editingBudgetRaw = null;
   budgetBackdrop.hidden = true;
   budgetSheet.hidden = true;
+}
+
+// ---------- 余额转换 (balance transfer between two accounts) ----------
+let xferFromId = '';
+let xferToId = '';
+let xferToTouched = false; // the user typed the received amount themselves
+
+const accCur = (acc) => (String(acc?.currency || 'JPY').toUpperCase() === 'CNY' ? 'CNY' : 'JPY');
+const findAccount = (id) => (state.accounts || []).find((a) => String(a.id || '') === String(id || '')) || null;
+
+function readAmount(input) {
+  const n = Number(String(input.value || '').replace(/,/g, ''));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function renderXferGrid(grid, selectedId, disabledId, onPick) {
+  grid.replaceChildren();
+  for (const acc of state.accounts || []) {
+    const id = String(acc.id || '');
+    const btn = el('button', `exp-acc-chip${id === selectedId ? ' active' : ''}`, `${acc.emoji || '💳'} ${acc.name}`);
+    btn.type = 'button';
+    btn.disabled = id === disabledId;
+    btn.addEventListener('click', () => onPick(id));
+    grid.appendChild(btn);
+  }
+}
+
+function syncTransferUI() {
+  const from = findAccount(xferFromId);
+  const to = findAccount(xferToId);
+  renderXferGrid(xferFromGrid, xferFromId, xferToId, (id) => {
+    xferFromId = id;
+    xferToTouched = false;
+    syncTransferUI();
+  });
+  renderXferGrid(xferToGrid, xferToId, xferFromId, (id) => {
+    xferToId = id;
+    xferToTouched = false;
+    syncTransferUI();
+  });
+
+  const fromCur = from ? accCur(from) : '';
+  const toCur = to ? accCur(to) : '';
+  xferFromCur.textContent = fromCur || '—';
+  xferToCur.textContent = toCur || '—';
+  const crossCur = Boolean(from && to && fromCur !== toCur);
+  xferToRow.hidden = !crossCur;
+
+  const fromAmt = readAmount(xferFromAmt);
+  const rate = normalizeRate(state.fx?.cnyToJpy);
+  if (crossCur && !xferToTouched) {
+    xferToAmt.value = fromAmt ? String(convertCurrency(fromAmt, fromCur, toCur, rate)) : '';
+  }
+  const toAmt = crossCur ? readAmount(xferToAmt) : fromAmt;
+
+  const lines = [];
+  if (from && to && fromAmt > 0 && toAmt > 0) {
+    const after = (acc, delta) => fmtAmtCode(Number(acc.balance || 0) + delta, accCur(acc));
+    lines.push(`${from.emoji || '💳'} ${from.name}：${fmtAmtCode(from.balance, fromCur)} → ${after(from, -fromAmt)}`);
+    lines.push(`${to.emoji || '💳'} ${to.name}：${fmtAmtCode(to.balance, toCur)} → ${after(to, toAmt)}`);
+    if (crossCur) {
+      const cnyAmt = fromCur === 'CNY' ? fromAmt : toAmt;
+      const jpyAmt = fromCur === 'JPY' ? fromAmt : toAmt;
+      lines.push(`这次按 1 CNY = ${(jpyAmt / cnyAmt).toFixed(2)} JPY（实时汇率 ${rate}），转入金额可以改成实际拿到的数。`);
+    }
+  } else if (!from || !to) {
+    lines.push('选好转出和转入的账户，填上金额。');
+  }
+  lines.push('只改这两个账户的余额，不算收入或支出。');
+  xferHint.replaceChildren(...lines.flatMap((t, i) => (i ? [document.createElement('br'), document.createTextNode(t)] : [document.createTextNode(t)])));
+  xferSave.disabled = !(from && to && from !== to && fromAmt > 0 && toAmt > 0);
+}
+
+function openTransferSheet(fromAcc = null) {
+  xferFromId = fromAcc ? String(fromAcc.id || '') : '';
+  xferToId = '';
+  xferToTouched = false;
+  xferFromAmt.value = '';
+  xferToAmt.value = '';
+  syncTransferUI();
+  transferBackdrop.hidden = false;
+  transferSheet.hidden = false;
+}
+
+function closeTransferSheet() {
+  transferBackdrop.hidden = true;
+  transferSheet.hidden = true;
 }
 
 let editingAccount = null;
@@ -2450,7 +2553,16 @@ function renderMoneyView() {
   const addAccBtn = el('button', 'btn sm', '+ 账户');
   addAccBtn.type = 'button';
   addAccBtn.addEventListener('click', () => openAccountSheet(null));
-  accHead.append(accTitleBox, addAccBtn);
+  const accHeadRight = el('div', 'head-right-actions');
+  if (accSum.items.length >= 2) {
+    const xferBtn = el('button', 'btn sm', '⇄ 转换');
+    xferBtn.type = 'button';
+    xferBtn.setAttribute('aria-label', '余额转换：从一个账户转到另一个账户');
+    xferBtn.addEventListener('click', () => openTransferSheet(null));
+    accHeadRight.appendChild(xferBtn);
+  }
+  accHeadRight.appendChild(addAccBtn);
+  accHead.append(accTitleBox, accHeadRight);
   accCard.appendChild(accHead);
 
   if (!accSum.items.length) {
@@ -3321,11 +3433,53 @@ document.addEventListener('keydown', (ev) => {
   if (!expenseSheet.hidden) closeExpenseSheet();
   if (!budgetSheet.hidden) closeBudgetSheet();
   if (!accountSheet.hidden) closeAccountSheet();
+  if (!transferSheet.hidden) closeTransferSheet();
   if (!quotaSheet.hidden) closeQuotaSheet();
 });
 
 syncErrBanner.addEventListener('click', () => {
   store.refresh({ onToast: showToast });
+});
+
+// 余额转换 Sheet listeners
+xferClose.addEventListener('click', closeTransferSheet);
+transferBackdrop.addEventListener('click', closeTransferSheet);
+xferFromAmt.addEventListener('input', syncTransferUI);
+xferToAmt.addEventListener('input', () => {
+  xferToTouched = true;
+  syncTransferUI();
+});
+xferSwap.addEventListener('click', () => {
+  [xferFromId, xferToId] = [xferToId, xferFromId];
+  const crossTo = !xferToRow.hidden && readAmount(xferToAmt);
+  if (crossTo) xferFromAmt.value = String(crossTo);
+  xferToTouched = false;
+  syncTransferUI();
+});
+xferForm.addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const res = store.transferBalance(
+    { fromId: xferFromId, toId: xferToId, fromAmount: readAmount(xferFromAmt), toAmount: readAmount(xferToAmt) },
+    { onToast: showToast },
+  );
+  if (!res) {
+    showToast('请选好两个不同的账户，并填上金额', 'bad');
+    return;
+  }
+  closeTransferSheet();
+  const amtText = res.fromCur === res.toCur
+    ? fmtAmtCode(res.fromAmount, res.fromCur)
+    : `${fmtAmtCode(res.fromAmount, res.fromCur)} → ${fmtAmtCode(res.toAmount, res.toCur)}`;
+  showToast(`已转换：${res.from.name} → ${res.to.name} · ${amtText}`, 'ok', {
+    label: '撤销',
+    onClick: () => {
+      const back = store.transferBalance(
+        { fromId: res.toId, toId: res.fromId, fromAmount: res.toAmount, toAmount: res.fromAmount },
+        { onToast: showToast },
+      );
+      if (back) showToast('已撤销这次转换', 'ok');
+    },
+  });
 });
 
 // Account Balance Sheet listeners

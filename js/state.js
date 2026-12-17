@@ -1579,6 +1579,41 @@ export function createStore() {
       if (onToast) onToast(`已更新余额：${nextAcc.name}`, 'ok');
       return true;
     },
+    // 余额转换: move money from one account to another. Only the two balances change;
+    // it is not income or spending. toAmount is what arrives (it can differ when the
+    // currencies differ, e.g. a private CNY→JPY exchange). Returns the amounts used, or null.
+    transferBalance(input, { onToast } = {}) {
+      const fromId = String(input.fromId || '');
+      const toId = String(input.toId || '');
+      if (!fromId || !toId || fromId === toId) return null;
+      const fromAcc = state.accounts.find((a) => String(a.id || '') === fromId);
+      const toAcc = state.accounts.find((a) => String(a.id || '') === toId);
+      if (!fromAcc || !toAcc) return null;
+      const curOf = (acc) => (String(acc.currency || 'JPY').toUpperCase() === 'CNY' ? 'CNY' : 'JPY');
+      const roundIn = (v, cur) => (cur === 'JPY' ? Math.round(v) : Math.round(v * 100) / 100);
+      const fromCur = curOf(fromAcc);
+      const toCur = curOf(toAcc);
+      const fromAmount = roundIn(Number(input.fromAmount), fromCur);
+      const toAmount = fromCur === toCur ? fromAmount : roundIn(Number(input.toAmount), toCur);
+      if (!(fromAmount > 0) || !(toAmount > 0)) return null;
+
+      const now = formatLocalIso(new Date());
+      const nextFrom = { ...fromAcc, currency: fromCur, balance: roundIn(Number(fromAcc.balance || 0) - fromAmount, fromCur), updatedAt: now };
+      const nextTo = { ...toAcc, currency: toCur, balance: roundIn(Number(toAcc.balance || 0) + toAmount, toCur), updatedAt: now };
+      state.accounts = state.accounts.map((a) => {
+        if (a === fromAcc) return nextFrom;
+        if (a === toAcc) return nextTo;
+        return a;
+      });
+      persistAll();
+      notify();
+
+      if (!state.isDemo) {
+        enqueueSync('upsert_account', { account: nextFrom }, {}, onToast);
+        enqueueSync('upsert_account', { account: nextTo }, {}, onToast);
+      }
+      return { fromId, toId, fromAmount, toAmount, fromCur, toCur, from: nextFrom, to: nextTo };
+    },
     removeAccount(acc, { onToast } = {}) {
       const idx = state.accounts.indexOf(acc);
       if (idx < 0) return false;

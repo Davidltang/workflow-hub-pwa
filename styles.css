@@ -2808,6 +2808,30 @@ html, body {
   font-weight: 600;
 }
 
+/* 余额转换 sheet */
+.exp-acc-chip:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.xfer-cur {
+  min-width: 52px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  font-size: 14px;
+  font-weight: 700;
+  text-align: center;
+  color: var(--muted);
+}
+
+.xfer-swap-row {
+  display: flex;
+  justify-content: center;
+  margin: -2px 0;
+}
+
 /* AI Quotas Card */
 .quota-groups {
   display: flex;

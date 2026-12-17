@@ -357,6 +357,39 @@
     </form>
   </div>
 
+  <!-- Balance Transfer (余额转换) Bottom Sheet -->
+  <div class="sheet-backdrop" id="transfer-backdrop" hidden></div>
+  <div class="bottom-sheet" id="transfer-sheet" role="dialog" aria-modal="true" aria-labelledby="xfer-sheet-title" hidden>
+    <div class="sheet-handle"></div>
+    <div class="sheet-head">
+      <h2 class="sheet-title" id="xfer-sheet-title">余额转换</h2>
+      <button type="button" class="icon-btn sm" id="xfer-close" aria-label="关闭">✕</button>
+    </div>
+    <form class="modal-body" id="xfer-form" autocomplete="off">
+      <div>
+        <label class="field-label">从哪个账户转出</label>
+        <div class="exp-account-grid" id="xfer-from-grid"></div>
+      </div>
+      <div class="exp-amt-row">
+        <input type="number" id="xfer-from-amt" class="field-input num exp-amt-input" min="0" step="any" inputmode="decimal" placeholder="转出金额" aria-label="转出金额">
+        <span class="xfer-cur" id="xfer-from-cur">—</span>
+      </div>
+      <div class="xfer-swap-row">
+        <button type="button" class="btn sm" id="xfer-swap" aria-label="对调转出和转入账户">⇅ 对调</button>
+      </div>
+      <div>
+        <label class="field-label">转到哪个账户</label>
+        <div class="exp-account-grid" id="xfer-to-grid"></div>
+      </div>
+      <div class="exp-amt-row" id="xfer-to-row" hidden>
+        <input type="number" id="xfer-to-amt" class="field-input num exp-amt-input" min="0" step="any" inputmode="decimal" placeholder="转入金额" aria-label="转入金额">
+        <span class="xfer-cur" id="xfer-to-cur">—</span>
+      </div>
+      <p class="hint-note" id="xfer-hint"></p>
+      <button type="submit" class="btn primary full" id="xfer-save">转换</button>
+    </form>
+  </div>
+
   <!-- Add / Edit AI Quota Bottom Sheet -->
   <div class="sheet-backdrop" id="quota-backdrop" hidden></div>
   <div class="bottom-sheet" id="quota-sheet" role="dialog" aria-modal="true" aria-labelledby="quota-sheet-title" hidden>
