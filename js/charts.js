@@ -405,6 +405,12 @@ export function renderHeatmap(container, heatmap, accentColor) {
   container.append(wrap, tip);
 }
 
+export const USAGE_FAMILIES = [
+  { key: 'claude', label: 'Claude' },
+  { key: 'gemini', label: 'Antigravity' },
+  { key: 'other', label: '其他' },
+];
+
 export function renderUsageChart(container, summary) {
   container.replaceChildren();
   if (!summary.hasData) {
@@ -462,30 +468,25 @@ export function renderUsageChart(container, summary) {
     const bx = cx - barW / 2;
     const tot = row.input + row.output;
     if (tot > 0) {
-      const inpH = (row.input / yMax) * plotH;
-      const outH = (row.output / yMax) * plotH;
-      const yInp = m.t + plotH - inpH;
-      const yOut = yInp - outH;
-
-      if (row.input > 0) {
-        svg.appendChild(svgEl('rect', {
-          x: bx.toFixed(1),
-          y: yInp.toFixed(1),
-          width: barW.toFixed(1),
-          height: Math.max(1.5, inpH).toFixed(1),
-          rx: 2,
-          class: 'usage-bar-in',
-        }));
-      }
-      if (row.output > 0) {
-        svg.appendChild(svgEl('rect', {
-          x: bx.toFixed(1),
-          y: yOut.toFixed(1),
-          width: barW.toFixed(1),
-          height: Math.max(1.5, outH).toFixed(1),
-          rx: 2,
-          class: 'usage-bar-out',
-        }));
+      let base = 0;
+      for (const { key } of USAGE_FAMILIES) {
+        for (const part of ['input', 'output']) {
+          const val = row.families[key][part];
+          if (!(val > 0)) continue;
+          const yBottom = m.t + plotH - (base / yMax) * plotH;
+          const full = (val / yMax) * plotH;
+          // The gap between segments comes out of the segment, so the stack keeps its true height.
+          const h = Math.max(1, full > 3 ? full - 1.5 : full);
+          svg.appendChild(svgEl('rect', {
+            x: bx.toFixed(1),
+            y: (yBottom - h).toFixed(1),
+            width: barW.toFixed(1),
+            height: h.toFixed(1),
+            rx: Math.min(2, h / 2).toFixed(1),
+            class: `usage-bar ${key} ${part}`,
+          }));
+          base += val;
+        }
       }
     }
 
@@ -508,9 +509,17 @@ export function renderUsageChart(container, summary) {
     });
     const showTip = (ev) => {
       ev.stopPropagation();
-      tip.textContent = tot > 0
-        ? `${md(row.date)} · 输入 ${fmtTokens(row.input)} · 输出 ${fmtTokens(row.output)} · 缓存 ${fmtTokens(row.cacheRead)}`
-        : `${md(row.date)} · 无用量`;
+      const lines = [`${md(row.date)}${tot > 0 ? '' : ' · 无用量'}`];
+      for (const { key, label } of USAGE_FAMILIES) {
+        const f = row.families[key];
+        if (f.input + f.output > 0) lines.push(`${label} 入 ${fmtTokens(f.input)} · 出 ${fmtTokens(f.output)}`);
+      }
+      if (row.cacheRead > 0) lines.push(`缓存读取 ${fmtTokens(row.cacheRead)}`);
+      tip.replaceChildren(...lines.map((text) => {
+        const div = document.createElement('div');
+        div.textContent = text;
+        return div;
+      }));
       tip.hidden = false;
       positionTip(tip, container, ev.clientX, ev.clientY, ev.pointerType !== 'mouse');
     };

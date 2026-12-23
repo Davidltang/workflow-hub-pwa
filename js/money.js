@@ -357,6 +357,9 @@ export function computeMoneySummary(
   totalIn = roundCur(totalIn);
   totalOut = roundCur(totalOut);
   const monthNet = roundCur(monthIn - monthOut);
+  // Days without any logged expense are unknown, not zero, so they do not dilute the average.
+  const spendDays = dayOutMap.size;
+  const avgDailyOut = spendDays ? roundCur(monthOut / spendDays) : 0;
   const totalBalance = roundCur(totalIn - totalOut);
 
   const budgetList = Array.isArray(budgets) ? budgets : [];
@@ -421,6 +424,8 @@ export function computeMoneySummary(
     monthOut,
     monthIn,
     monthNet,
+    spendDays,
+    avgDailyOut,
     totalIn,
     totalOut,
     totalBalance,

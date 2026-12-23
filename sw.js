@@ -1,4 +1,4 @@
-const CACHE_NAME = 'wfh-pwa-v13';
+const CACHE_NAME = 'wfh-pwa-v14';
 const ASSETS = [
   './',
   './index.html',

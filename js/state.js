@@ -47,6 +47,8 @@ const LIVE_CACHE_KEY = 'wfh_live_cache_v1';
 const SYNC_QUEUE_KEY = 'wfh_sync_queue_v1';
 const CARD_ORDER_KEY = 'wfh_card_order_v1';
 
+export const REST_SHOWN_DEFAULT = 3; // compact AI sessions listed before 「显示更多」
+
 export const DEFAULT_CARD_ORDERS = {
   log: ['log_main', 'log_donuts', 'log_goals'],
   schedule: ['sched_grid', 'sched_agenda', 'sched_todos', 'sched_routines'],
@@ -385,7 +387,7 @@ export function createStore() {
     activeSheetNote: '',
     editingEntry: null,
     activityModal: { open: false, defaultCategory: 'work', editingId: '' },
-    restShownCount: 3,
+    restShownCount: REST_SHOWN_DEFAULT,
   };
 
   const persistLiveCache = () => {
@@ -918,6 +920,10 @@ export function createStore() {
     },
     showMoreSessions() {
       state.restShownCount += 5;
+      notify();
+    },
+    collapseSessions() {
+      state.restShownCount = REST_SHOWN_DEFAULT;
       notify();
     },
     resetDemoData() {

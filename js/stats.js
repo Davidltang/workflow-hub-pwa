@@ -403,6 +403,20 @@ export function computeActivityHeatmap(entries, activityName, now = new Date(), 
   };
 }
 
+// Provider family of a model name: 'claude', 'gemini' (Antigravity runs Gemini models) or 'other'.
+export function usageFamily(model) {
+  const m = String(model || '').toLowerCase();
+  if (m.includes('claude')) return 'claude';
+  if (m.includes('gemini')) return 'gemini';
+  return 'other';
+}
+
+const emptyFamilies = () => ({
+  claude: { input: 0, output: 0 },
+  gemini: { input: 0, output: 0 },
+  other: { input: 0, output: 0 },
+});
+
 export function computeUsageSummary(usage, now = new Date(), daysCount = 14) {
   const t0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const days = [];
@@ -410,9 +424,10 @@ export function computeUsageSummary(usage, now = new Date(), daysCount = 14) {
     days.push(ymd(addDays(t0, -i)));
   }
 
-  const byDate = new Map(days.map((d) => [d, { date: d, input: 0, output: 0, cacheRead: 0 }]));
+  const byDate = new Map(days.map((d) => [d, { date: d, input: 0, output: 0, cacheRead: 0, families: emptyFamilies() }]));
   const byModel = new Map();
   const totals = { input: 0, output: 0, cacheRead: 0 };
+  const families = emptyFamilies();
 
   for (const u of Array.isArray(usage) ? usage : []) {
     if (!u || !u.date || String(u.date).toLowerCase() === 'total') continue;
@@ -428,6 +443,12 @@ export function computeUsageSummary(usage, now = new Date(), daysCount = 14) {
       totals.output += out;
       totals.cacheRead += cr;
 
+      const fam = usageFamily(u.model);
+      row.families[fam].input += inp;
+      row.families[fam].output += out;
+      families[fam].input += inp;
+      families[fam].output += out;
+
       const mdl = String(u.model || 'unknown');
       const cur = byModel.get(mdl) || { model: mdl, input: 0, output: 0, cacheRead: 0 };
       cur.input += inp;
@@ -440,7 +461,7 @@ export function computeUsageSummary(usage, now = new Date(), daysCount = 14) {
   const rows = days.map((d) => byDate.get(d));
   const maxTokens = Math.max(1, ...rows.map((r) => r.input + r.output));
   const models = [...byModel.values()].sort((a, b) => (b.input + b.output) - (a.input + a.output));
-  return { days, rows, totals, models, maxTokens, hasData: totals.input + totals.output + totals.cacheRead > 0 };
+  return { days, rows, totals, families, models, maxTokens, hasData: totals.input + totals.output + totals.cacheRead > 0 };
 }
 
 export function groupSessions(sessions) {

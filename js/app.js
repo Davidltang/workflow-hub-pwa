@@ -18,6 +18,7 @@ import {
   renderHeatmap,
   renderTimeTrend,
   renderUsageChart,
+  USAGE_FAMILIES,
 } from './charts.js';
 import {
   ACCOUNT_EMOJI_CHOICES,
@@ -59,7 +60,7 @@ import {
   weekdayShort,
   ymd,
 } from './presets.js';
-import { createStore } from './state.js';
+import { createStore, REST_SHOWN_DEFAULT } from './state.js';
 import {
   computeActivityHeatmap,
   computeGoalProgress,
@@ -2533,7 +2534,7 @@ function renderMoneyView() {
   const chartHead = el('div', 'card-head');
   chartHead.append(
     el('h2', 'card-title', `${sum.info.label}消费统计`),
-    el('span', 'card-sub', `日均支出 ${fmtAmt(sum.info.elapsedDays ? sum.monthOut / sum.info.elapsedDays : 0, cur)}`),
+    el('span', 'card-sub', sum.spendDays ? `日均支出 ${fmtAmt(sum.avgDailyOut, cur)}（记账 ${sum.spendDays} 天）` : '还没有支出记录'),
   );
   chartCard.appendChild(chartHead);
   const chartsGrid = el('div', 'money-charts-grid');
@@ -2957,11 +2958,29 @@ function renderAgentsView() {
       for (const s of grouped.rest.slice(0, visibleCount)) {
         restList.appendChild(renderCompactSession(s, grouped.kids, 0));
       }
-      if (visibleCount < grouped.rest.length) {
-        const moreBtn = el('button', 'load-more-btn', `显示更多（剩余 ${grouped.rest.length - visibleCount}）`);
-        moreBtn.type = 'button';
-        moreBtn.addEventListener('click', () => store.showMoreSessions());
-        restList.appendChild(moreBtn);
+      const canExpand = visibleCount < grouped.rest.length;
+      const canCollapse = visibleCount > REST_SHOWN_DEFAULT;
+      if (canExpand || canCollapse) {
+        const foldRow = el('div', 'load-more-row');
+        if (canExpand) {
+          const moreBtn = el('button', 'load-more-btn', `显示更多（剩余 ${grouped.rest.length - visibleCount}）`);
+          moreBtn.type = 'button';
+          moreBtn.addEventListener('click', () => store.showMoreSessions());
+          foldRow.appendChild(moreBtn);
+        }
+        if (canCollapse) {
+          const lessBtn = el('button', 'load-more-btn', '收起');
+          lessBtn.type = 'button';
+          lessBtn.addEventListener('click', () => {
+            // Keep the button row where the finger is, so folding a long list does not jump the page.
+            const before = foldRow.getBoundingClientRect().top;
+            store.collapseSessions();
+            const row = viewAgents.querySelector('.load-more-row');
+            if (row) appMain.scrollTop += row.getBoundingClientRect().top - before;
+          });
+          foldRow.appendChild(lessBtn);
+        }
+        restList.appendChild(foldRow);
       }
       sessCard.appendChild(restList);
     }
@@ -2976,17 +2995,30 @@ function renderAgentsView() {
   usageCard.appendChild(usageHead);
 
   const metrics = el('div', 'usage-metrics');
-  const makeMetric = (label, val, cls = '') => {
+  const makeMetric = (label, val) => {
     const box = el('div', 'metric-pill');
-    box.append(el('span', 'metric-label', label), el('b', `metric-val ${cls}`.trim(), fmtTokens(val)));
+    box.append(el('span', 'metric-label', label), el('b', 'metric-val', fmtTokens(val)));
     return box;
   };
   metrics.append(
-    makeMetric('输入 Input', usageSummary.totals.input, 'in'),
-    makeMetric('输出 Output', usageSummary.totals.output, 'out'),
-    makeMetric('缓存读取 Cache', usageSummary.totals.cacheRead, 'cache'),
+    makeMetric('输入 Input', usageSummary.totals.input),
+    makeMetric('输出 Output', usageSummary.totals.output),
+    makeMetric('缓存读取 Cache', usageSummary.totals.cacheRead),
   );
   usageCard.appendChild(metrics);
+
+  const legend = el('div', 'usage-legend');
+  for (const { key, label } of USAGE_FAMILIES) {
+    const f = usageSummary.families[key];
+    if (f.input + f.output <= 0) continue;
+    const mkPart = (part, name) => {
+      const item = el('span', 'usage-leg-item');
+      item.append(el('i', `usage-swatch ${key} ${part}`), document.createTextNode(`${name} ${fmtTokens(f[part])}`));
+      return item;
+    };
+    legend.append(el('span', 'usage-leg-name', label), mkPart('input', '输入'), mkPart('output', '输出'));
+  }
+  if (legend.childElementCount) usageCard.appendChild(legend);
 
   const usageBox = el('div', 'chart-box mt-sm');
   usageCard.appendChild(usageBox);
