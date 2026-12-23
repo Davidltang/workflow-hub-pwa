@@ -2907,7 +2907,7 @@ function renderAgentsView() {
   sessCard.appendChild(sessHead);
 
   if (!grouped.hot.length && !grouped.rest.length) {
-    sessCard.appendChild(el('p', 'empty-msg', '最近没有 AI 会话快照。可在本机运行 backend/sync_to_hub.sh 同步 Claude 与 Antigravity 会话。'));
+    sessCard.appendChild(el('p', 'empty-msg', '最近没有 AI 会话快照。可在电脑上运行 sync/sync_to_hub.py 同步 Claude 与 Antigravity 会话。'));
   } else {
     const hotList = el('div', 'agent-cards');
     for (const s of grouped.hot) {

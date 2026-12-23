@@ -7,10 +7,13 @@ Windows 和 Mac 通用，只用标准库，Python 3.9+。
                                               同时更新额度（Claude 用 get_usage 读到数字后运行）
   python sync_to_hub.py --dry-run             只统计，不推送
 
+从 git 仓库里运行时，会先 git pull --ff-only 拿到最新脚本（--no-update 跳过）；拉不动就用现有的继续。
+
 配置：同一文件夹（或 ~/Documents/Workflow/hub）里的 hub.conf
   WORKFLOW_HUB_URL="..."      WORKFLOW_HUB_TOKEN="..."      WORKFLOW_HUB_MACHINE="Windows"（可不写）
 Windows 上如果有正在运行的 WSL，会把里面的会话作为另一台电脑（如「Windows Ubuntu/用户名」）推送；
 WSL 没在运行时不去启动它，Sheet 保留它上次的数据。
+Windows 的 .claude 里可能也有 WSL 会话的副本：同一条消息只算在 Windows 上，WSL 只补 Windows 没有的。
 日志：同一文件夹的 sync.log（不含 URL 和 token）。
 """
 import argparse
@@ -28,6 +31,7 @@ sys.path.insert(0, HERE)
 import collect_agents  # noqa: E402
 
 LOG = os.path.join(HERE, "sync.log")
+NO_WINDOW = 0x08000000 if os.name == "nt" else 0  # 不弹出黑色窗口
 
 
 class Tee:
@@ -46,6 +50,28 @@ class Tee:
         self.log.flush()
         if self.screen:
             self.screen.flush()
+
+
+def self_update():
+    """拉取最新脚本。返回（sync/ 有没有变，要写进日志的话）；断网或拉不动都不影响这次同步。"""
+    repo = os.path.dirname(HERE)
+    if not os.path.isdir(os.path.join(repo, ".git")):
+        return False, ""
+
+    def git(*args):
+        return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=60, stdin=subprocess.DEVNULL, creationflags=NO_WINDOW,
+                              env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
+    try:
+        if git("symbolic-ref", "--short", "HEAD").stdout.strip() != "main":
+            return False, "update skipped: not on main"
+        before = git("rev-parse", "HEAD:sync").stdout
+        pull = git("pull", "--ff-only", "--quiet")
+        if pull.returncode:
+            return False, "update failed: " + (pull.stderr.strip().splitlines() or ["?"])[-1]
+        return git("rev-parse", "HEAD:sync").stdout != before, ""
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, "update failed: " + type(exc).__name__
 
 
 def load_conf():
@@ -77,7 +103,7 @@ def running_wsl_homes():
         return []
     try:
         raw = subprocess.run(["wsl.exe", "--list", "--running", "--quiet"], capture_output=True,
-                             timeout=20, creationflags=0x08000000).stdout  # 不弹出黑色窗口
+                             timeout=20, creationflags=NO_WINDOW).stdout
     except (OSError, subprocess.SubprocessError):
         return []
     text = raw.decode("utf-16-le" if b"\x00" in raw else "utf-8", errors="ignore").replace("\ufeff", "")
@@ -119,11 +145,11 @@ def run(a):
     for distro, home in running_wsl_homes():
         # 名字要固定：换了名字，旧名字的行会在 Sheet 里留到过期，用量会重复计算
         jobs.append(("%s %s/%s" % (name, distro, os.path.basename(home)), home, []))
-    code = 0
+    code, seen = 0, set()  # 本机排第一：WSL 关机后，它的副本仍在本机，不会和 Sheet 里的旧行重复
     for machine, home, quota in jobs:
         code = max(code, collect_agents.main([
             "--machine", machine, "--home", home, "--quota", json.dumps(quota),
-            "--push-url", url, "--token", token]))
+            "--push-url", url, "--token", token], seen))
     return code
 
 
@@ -134,7 +160,12 @@ def main():
     ap.add_argument("--week", type=float)
     ap.add_argument("--week-reset", default="")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--no-update", action="store_true")
     a = ap.parse_args()
+
+    changed, note = (False, "") if a.no_update else self_update()
+    if changed:  # 这个进程里还是旧代码，换新进程重跑
+        return subprocess.call([sys.executable, os.path.abspath(__file__), "--no-update"] + sys.argv[1:])
 
     for stream in (sys.stdout, sys.stderr):  # Windows 终端默认不是 UTF-8，直接打印中文会报错
         if stream and hasattr(stream, "reconfigure"):
@@ -145,6 +176,8 @@ def main():
         sys.stdout, sys.stderr = Tee(out, log), Tee(err, log)
         try:
             log.write("--- %s\n" % dt.datetime.now().astimezone().isoformat(timespec="seconds"))
+            if note:
+                print(note)
             return run(a)
         except Exception:
             traceback.print_exc()

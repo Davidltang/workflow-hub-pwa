@@ -91,8 +91,8 @@ def apply_plan(steps, name, inp):
     return steps
 
 
-def collect_claude(now, cutoff, usage):
-    sessions, seen, spawns = {}, set(), []
+def collect_claude(now, cutoff, usage, seen):
+    sessions, spawns = {}, []
     for path in glob.glob(in_home(".claude", "projects", "**", "*.jsonl"), recursive=True):
         try:
             mtime = dt.datetime.fromtimestamp(os.path.getmtime(path)).astimezone()
@@ -523,8 +523,10 @@ def push(url, payload, tries=3):
     return False
 
 
-def main(argv=None):
+def main(argv=None, seen=None):
+    """seen：已经计过用量的消息。一次运行读多个 home 时传同一个集合，同一条消息就只算一次。"""
     global HOME
+    seen = set() if seen is None else seen
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="")
     ap.add_argument("--quota", default="[]")
@@ -539,14 +541,14 @@ def main(argv=None):
     cutoff = now - dt.timedelta(days=DAYS)
     usage = collections.defaultdict(lambda: [0, 0, 0])
 
-    rows = collect_claude(now, cutoff, usage) + collect_antigravity(now, cutoff, usage)
+    rows = collect_claude(now, cutoff, usage, seen) + collect_antigravity(now, cutoff, usage)
     rows.sort(key=lambda r: r.get("lastActive", ""), reverse=True)
 
     snap = now.isoformat(timespec="seconds")
     usage_rows = [
         {"date": d, "model": mdl, "input": v[0], "output": v[1], "cacheRead": v[2]}
         for (d, mdl), v in sorted(usage.items())
-        if d >= cutoff.strftime("%Y-%m-%d")  # 最近改过的文件里也会有更早的记录
+        if d >= cutoff.strftime("%Y-%m-%d") and any(v)  # 最近改过的文件里也会有更早的记录
     ]
     quota = []
     for w in json.loads(a.quota or "[]"):

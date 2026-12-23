@@ -692,7 +692,7 @@ export function renderMoneyDailyBar(container, { dailySeries, displayCurrency })
     svg.appendChild(rect);
 
     if (d.day === 1 || d.day % 5 === 0 || idx === n - 1) {
-      const lbl = svgEl('text', { class: 'chart-xlabel', x: cx.toFixed(1), y: h - 5 });
+      const lbl = svgEl('text', { class: 'axis-text x', x: cx.toFixed(1), y: h - 5 });
       lbl.textContent = String(d.day);
       svg.appendChild(lbl);
     }

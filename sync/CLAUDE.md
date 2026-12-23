@@ -31,6 +31,9 @@
 - 电脑名不要改：换名字后，旧名字的用量会在 Sheet 里留最多 14 天，重复计算。
 - 会话保留 3 天，用量保留 14 天，电脑关机后数据不会马上消失。
 - WSL 正在运行时，会把里面的会话作为单独一台电脑推送；没在运行时不启动它。
+- Windows 的 `.claude` 里也有一份 WSL 会话的副本。同一次运行里，同一条消息的用量只算在 Windows 上，WSL 那台只补 Windows 没有的；会话行两边都推，PWA 按 id 只显示最新的一条。
+- `sync_to_hub.py` 每次运行先 `git pull --ff-only`，`sync/` 有变化就用新脚本重跑，所以推送到 `main` 的脚本最晚 30 分钟后在 Windows 生效。只在 `main` 分支上拉；失败会写进 `sync.log`，照旧用现有脚本。Mac 运行的是副本，不会自动更新。
+- 因此推送 `sync/*.py` 前一定先跑 `python -m compileall -q sync` 和 `--dry-run`：语法错误会让自动同步停下，也拉不到后面的修复，只能手动 `git pull`。
 
 ## 改 Apps Script（`apps-script/Code.gs`）
 

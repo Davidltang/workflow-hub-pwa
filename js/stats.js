@@ -465,7 +465,15 @@ export function computeUsageSummary(usage, now = new Date(), daysCount = 14) {
 }
 
 export function groupSessions(sessions) {
-  const list = Array.isArray(sessions) ? sessions.filter((s) => s && (s.id || s.title)) : [];
+  // Two computers can report the same session (Windows keeps copies of WSL ones): show the most recent row.
+  const newest = new Map();
+  for (const s of Array.isArray(sessions) ? sessions : []) {
+    if (!s || !(s.id || s.title)) continue;
+    const key = s.id || s;
+    const prev = newest.get(key);
+    if (!prev || (+new Date(s.lastActive) || 0) > (+new Date(prev.lastActive) || 0)) newest.set(key, s);
+  }
+  const list = [...newest.values()];
   const ids = new Set(list.map((r) => r.id));
   const kids = new Map();
   const isKid = (r) => Boolean(r.parent && r.parent !== r.id && ids.has(r.parent));
