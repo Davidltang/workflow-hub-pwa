@@ -6,7 +6,7 @@ Zero-build architecture using native ES Modules, CSS custom properties, and pure
 ## Security & Collaboration Rules (Read First)
 
 - **NEVER** commit secrets, `HUB_TOKEN`, `WORKFLOW_HUB_URL`, personal Google Sheet IDs, Outlook ICS URLs, or personal data exports (`claude_export.json`) to this public repository.
-- Local `backend/` (`Code.gs`, `collect_agents.py`, `sync_to_hub.sh`, `import_claude_export.py`) is intentionally excluded via `.gitignore` and stays only on the user's Mac.
+- `sync/` holds the desktop sync scripts and the Apps Script source (`sync/apps-script/Code.gs`), without secrets; read `sync/CLAUDE.md` before changing them. The real `hub.conf` and the `HUB_TOKEN` script property never enter the repository. `backend/` on the Mac is the old, git-ignored copy: do not edit it.
 - User credentials (`WORKFLOW_HUB_URL` and `HUB_TOKEN`) live strictly in browser `localStorage` under `wfh_config_v1` (configured via the in-app Settings modal).
 - If no URL/token is configured, the app runs in **Demo Mode** (`js/mock.js`, persisted in `localStorage` under `wfh_demo_state_v2`).
 - **Syncing with Mac / Antigravity**: Always pull (`git pull`) before editing if working after another session, and commit + push cleanly to `main` after every completed change so both mobile/cloud Claude Code and desktop tools stay conflict-free.
@@ -44,10 +44,10 @@ Zero-build architecture using native ES Modules, CSS custom properties, and pure
 4. **Cache version**: bump `CACHE_NAME` in `sw.js` by +1 when any frontend file changes (HTML, CSS, JS, `manifest.json`, `icons/`). Docs-only changes (`CLAUDE.md`, `README.md`) do not need a bump.
 5. **Syntax check**: if Node is available, syntax-check every changed JS file as an ES module before pushing. With zero build, a single syntax error blanks the whole app.
 6. **Publish**: commit, then `git push origin HEAD:main` (see the Cloud sessions rule above).
-7. **Backend changes**: `backend/` is not in the repository. If a request needs a new Apps Script action, Sheet tab or column, say so first, then paste the required `Code.gs` changes in chat for the user to apply on `script.google.com`. Never commit backend code.
+7. **Backend changes**: edit `sync/apps-script/Code.gs`, push, then say clearly that it still has to be deployed: the live Web App only changes when someone updates the existing deployment on `script.google.com` (steps in `sync/CLAUDE.md`). Tell the user first if a change needs a new Sheet tab or column.
 8. **Report back** after every push: what changed, the commit hash, the new `CACHE_NAME`, and a reminder to reopen the home-screen PWA after about 30 seconds.
 
-## Live Backend API Contract (Google Apps Script, Version 5)
+## Live Backend API Contract (Google Apps Script, Version 7)
 
 - **CORS rule**: All `POST` requests MUST use `Content-Type: text/plain;charset=utf-8` with a JSON-stringified body (never `application/json`, which triggers an unsupported `OPTIONS` preflight on Apps Script) and `redirect: 'follow'`.
 - **GET `?action=snapshot&token=...&skipGoogleCal=1`**:
@@ -64,10 +64,10 @@ Zero-build architecture using native ES Modules, CSS custom properties, and pure
   - `upsert_routine` / `toggle_routine` / `delete_routine`
   - `upsert_todo` (`addCalendarReminder: true` creates a Google Calendar event with popup reminders) / `toggle_todo` / `delete_todo`
   - `upsert_expense` / `delete_expense` / `upsert_budget` / `delete_budget` / `upsert_account` / `delete_account`
-  - `sync_agents`: `{ rows, usage, snapshotAt }`
+  - `sync_agents`: `{ machine, rows, usage, quota, snapshotAt }` replaces only the rows of that `machine`; other computers' rows stay. Snapshot `ai_sessions` / `ai_usage` items carry `machine`.
 - **Google Calendar (`Calendar.gs`, a separate file in the Apps Script project, hooked by one line at the top of `doGet` / `doPost`; not in this repo)**:
   - GET `?action=calendar&token=...&from=YYYY-MM-DD&to=YYYY-MM-DD` → `{ ok, source: 'calendar_gs', calendar, timeZone, events: [{ id, title, start, end, allDay, cal: 'Google', location, description, recurring }] }`. Timed `start`/`end` are UTC ISO; all-day ones are `YYYY-MM-DD` with an exclusive end.
   - POST `create_event` / `update_event`: `{ id?, title, allDay, date, start, end, location, description }` → `{ ok, event }`. POST `delete_event`: `{ id }`. Recurring events are read-only.
   - If the response lacks `source: 'calendar_gs'`, the PWA treats Calendar.gs as not installed and falls back to the snapshot's `calendar_events` (adding events is disabled).
 
-> Note: Changing frontend UI/JS/CSS only requires pushing to `main`. Only adding **new** backend actions or Sheet tabs requires updating `backend/Code.gs` on `script.google.com`.
+> Note: Changing frontend UI/JS/CSS only requires pushing to `main`. Only adding **new** backend actions or Sheet tabs requires updating `sync/apps-script/Code.gs` and deploying it on `script.google.com`.

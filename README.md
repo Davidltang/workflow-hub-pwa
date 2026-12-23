@@ -29,10 +29,10 @@ python3 serve.py --host 0.0.0.0 --port 5173
 
 Open `http://<YOUR_MAC_IP>:5173` on iPhone Safari (or `http://localhost:5173` on Mac).
 
-## 2. Update Google Apps Script Backend (`backend/Code.gs`)
+## 2. Update Google Apps Script Backend (`sync/apps-script/Code.gs`)
 
 1. Open your **Personal Workflow Hub** Google Sheet → **Extensions → Apps Script**.
-2. Paste the contents of `backend/Code.gs` and save.
+2. Paste the contents of `sync/apps-script/Code.gs` and save.
 3. *(Optional, for School Outlook Calendar)* In **Project Settings → Script Properties**, add `OUTLOOK_ICS_URL` with your Outlook ICS subscription URL.
 4. Click **Deploy → Manage deployments → Edit → Version: New version → Deploy**.
    - If prompted to authorize **Google Calendar** permissions, click **Allow** once so the Schedule tab and Todo calendar reminders work.
@@ -40,11 +40,14 @@ Open `http://<YOUR_MAC_IP>:5173` on iPhone Safari (or `http://localhost:5173` on
 
 ## 3. Sync Local AI Sessions (Claude Code + Antigravity)
 
+Each computer pushes its own sessions and 14-day token usage every 30 minutes; the Sheet keeps them apart by computer name. Copy `sync/hub.conf.example` to `sync/hub.conf`, fill it in, then:
+
 ```bash
-bash ~/Documents/Workflow-PWA/backend/sync_to_hub.sh
+bash sync/install_mac.sh                                                   # Mac
+powershell -ExecutionPolicy Bypass -File sync\install_windows.ps1          # Windows
 ```
 
-It automatically reads `~/Documents/Workflow/hub/hub.conf` (without modifying the original folder) and pushes both Claude Code and Antigravity sessions + 14-day usage to your Google Sheet.
+Details, quota updates and Apps Script deployment: [`sync/CLAUDE.md`](sync/CLAUDE.md).
 
 ## 4. Deploy to GitHub Pages or Vercel
 

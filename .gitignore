@@ -1,2 +1,5 @@
 .DS_Store
 backend/
+sync/hub.conf
+sync/sync.log
+__pycache__/
